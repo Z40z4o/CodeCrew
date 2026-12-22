@@ -205,7 +205,7 @@ export function SettingsUsageView({
                   model:
                     eng === "antigravity"
                       ? "gemini-pro-orchestrator-neon"
-                      : getDefaultModelForEngine(eng, agyModels, codexModels),
+                      : getDefaultModelForEngine(eng, agyModels, codexModels, claudeModels),
                 });
               }}
               className="h-9 px-2.5 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] disabled:opacity-50"
@@ -246,8 +246,8 @@ export function SettingsUsageView({
                 </h2>
                 <p className="text-[12.5px] text-[#646A73]">
                   {tr(
-                    "向 `agy`、`codex` 及外部 MCP 客户端暴露强类型工具；Codex 工程任务默认动态注入。Endpoint：",
-                    "Exposes 7 strongly typed MCP tools to `agy`, `codex`, and external MCP clients. Endpoint:"
+                    "向 `agy`、`codex`、`claude` 及外部 MCP 客户端暴露强类型工具；Codex / Claude Code 工程任务默认动态注入。Endpoint：",
+                    "Exposes 7 strongly typed MCP tools to `agy`, `codex`, `claude`, and external MCP clients. Endpoint:"
                   )}
                   <code className="ml-1 px-1.5 py-0.5 rounded bg-[#F5F6F7] font-mono text-[11.5px] text-[#1F2329]">
                     {mcpInfo?.url || "http://127.0.0.1:18420/mcp"}
@@ -292,8 +292,8 @@ export function SettingsUsageView({
                     setMcpReg(res);
                     setNotice(
                       tr(
-                        `hub-mcp 注册完成：AGY=${res.agy.ok ? "成功" : "失败"} · Codex=${res.codex.ok ? "成功" : "失败"}`,
-                        `hub-mcp registered: AGY=${res.agy.ok ? "OK" : "Failed"} · Codex=${res.codex.ok ? "OK" : "Failed"}`
+                        `hub-mcp 注册完成：AGY=${res.agy.ok ? "成功" : "失败"} · Codex=${res.codex.ok ? "成功" : "失败"} · Claude=${res.claude?.ok ? "成功" : "失败"}`,
+                        `hub-mcp registered: AGY=${res.agy.ok ? "OK" : "Failed"} · Codex=${res.codex.ok ? "OK" : "Failed"} · Claude=${res.claude?.ok ? "OK" : "Failed"}`
                       )
                     );
                   } finally {
@@ -329,7 +329,7 @@ export function SettingsUsageView({
                   {mcpReg.port_warning}
                 </div>
               )}
-              <div className="p-3 rounded-xl bg-[#F7F8FA] border border-[#E5E6EB] text-[12px] grid grid-cols-1 md:grid-cols-2 gap-2">
+              <div className="p-3 rounded-xl bg-[#F7F8FA] border border-[#E5E6EB] text-[12px] grid grid-cols-1 md:grid-cols-3 gap-2">
                 <div>
                   <span className="font-semibold">AGY CLI: </span>
                   <span className={mcpReg.agy.ok ? "text-[#059669]" : "text-[#F54A45]"}>
@@ -344,6 +344,15 @@ export function SettingsUsageView({
                   </span>
                   <span className="text-[#646A73] ml-1.5 font-mono text-[11px]">{mcpReg.codex.detail}</span>
                 </div>
+                {mcpReg.claude && (
+                  <div>
+                    <span className="font-semibold">Claude CLI: </span>
+                    <span className={mcpReg.claude.ok ? "text-[#059669]" : "text-[#F54A45]"}>
+                      {mcpReg.claude.ok ? tr("✅ 已注册", "✅ Registered") : tr("❌ 未完成", "❌ Failed")}
+                    </span>
+                    <span className="text-[#646A73] ml-1.5 font-mono text-[11px]">{mcpReg.claude.detail}</span>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -360,8 +369,8 @@ export function SettingsUsageView({
                 </h2>
                 <p className="text-[12.5px] text-[#646A73]">
                   {tr(
-                    "支持为每个角色独立切换引擎（Antigravity CLI / Codex CLI / API）、模型、思考强度，以及一键开启原生 Skills 调用。",
-                    "Configure each agent's engine (Antigravity CLI / Codex CLI / OpenAI API), model, reasoning effort, and native CLI skills."
+                    "支持为每个角色独立切换引擎（Antigravity CLI / Codex CLI / Claude Code CLI / API）、模型、思考强度，以及一键开启原生 Skills 调用。",
+                    "Configure each agent's engine (Antigravity CLI / Codex CLI / Claude Code CLI / OpenAI API), model, reasoning effort, and native CLI skills."
                   )}
                 </p>
               </div>
@@ -432,8 +441,8 @@ export function SettingsUsageView({
                   await onRefreshAll();
                   setNotice(
                     tr(
-                      `已刷新模型列表：Codex ${res.codex_models.length} 个 · AGY ${res.agy_models.length} 个`,
-                      `Refreshed models: Codex (${res.codex_models.length}) · AGY (${res.agy_models.length})`
+                      `已刷新模型列表：Codex ${res.codex_models.length} 个 · AGY ${res.agy_models.length} 个 · Claude ${(res.claude_models || claudeModels).length} 个`,
+                      `Refreshed models: Codex (${res.codex_models.length}) · AGY (${res.agy_models.length}) · Claude (${(res.claude_models || claudeModels).length})`
                     )
                   );
                 }}
@@ -672,7 +681,7 @@ export function SettingsUsageView({
                         setEditing({ ...editing, allow_native_skills: e.target.checked })
                       }
                     />
-                    {tr("允许原生调用本地 agy / codex Skills 与插件", "Allow native local agy / codex skills & plugins")}
+                    {tr("允许原生调用本地 agy / codex / claude Skills 与插件", "Allow native local agy / codex / claude skills & plugins")}
                   </label>
                   <label className="flex items-center gap-2">
                     <input

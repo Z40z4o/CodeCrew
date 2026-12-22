@@ -150,19 +150,23 @@ export function TaskBoardView({
                 <button
                   type="button"
                   onClick={async () => {
-                    const res = await api.runReadyDag(channel.id, persistentMode, maxIterations);
-                    setActionMsg(
-                      res.started_task_ids.length > 0
-                        ? tr(
-                            `DAG 并行调度已启动 ${res.started_task_ids.length} 个就绪任务（${res.waiting_task_ids.length} 个等待上游完成）`,
-                            `DAG started ${res.started_task_ids.length} ready tasks (${res.waiting_task_ids.length} waiting on upstream)`
-                          )
-                        : tr(
-                            `暂无可立即启动的就绪任务（${res.waiting_task_ids.length} 个正等待前置依赖）`,
-                            `No ready tasks yet (${res.waiting_task_ids.length} waiting on dependencies)`
-                          )
-                    );
-                    await onRefreshAll();
+                    try {
+                      const res = await api.runReadyDag(channel.id, persistentMode, maxIterations);
+                      setActionMsg(
+                        res.started_task_ids.length > 0
+                          ? tr(
+                              `DAG 并行调度已启动 ${res.started_task_ids.length} 个就绪任务（${res.waiting_task_ids.length} 个等待上游完成）`,
+                              `DAG started ${res.started_task_ids.length} ready tasks (${res.waiting_task_ids.length} waiting on upstream)`
+                            )
+                          : tr(
+                              `暂无可立即启动的就绪任务（${res.waiting_task_ids.length} 个正等待前置依赖）`,
+                              `No ready tasks yet (${res.waiting_task_ids.length} waiting on dependencies)`
+                            )
+                      );
+                      await onRefreshAll();
+                    } catch (err) {
+                      setActionMsg(tr(`DAG 调度失败: ${String(err)}`, `DAG launch failed: ${String(err)}`));
+                    }
                   }}
                   title={tr(
                     "自动并行启动所有前置依赖已满足的待执行任务，完成后自动接力下游",
@@ -590,12 +594,17 @@ export function TaskBoardView({
                   </div>
                   <button
                     type="button"
+                    disabled={activeTask.status === "running"}
                     onClick={async () => {
-                      await api.runTaskGates(activeTask.id);
-                      setActionMsg(tr("已重跑质量门禁检查", "Quality gates re-executed"));
-                      await onRefreshAll();
+                      try {
+                        await api.runTaskGates(activeTask.id);
+                        setActionMsg(tr("已重跑质量门禁检查", "Quality gates re-executed"));
+                        await onRefreshAll();
+                      } catch (err) {
+                        setActionMsg(tr(`重跑门禁失败: ${String(err)}`, `Failed to re-run gates: ${String(err)}`));
+                      }
                     }}
-                    className="h-7 px-2.5 rounded-md bg-[#F5F6F7] hover:bg-[#EBEDF0] text-[#1F2329] text-[11.5px] inline-flex items-center gap-1"
+                    className="h-7 px-2.5 rounded-md bg-[#F5F6F7] hover:bg-[#EBEDF0] disabled:opacity-40 text-[#1F2329] text-[11.5px] inline-flex items-center gap-1"
                   >
                     <RefreshCw className="w-3 h-3" /> {tr("重跑门禁", "Re-run Gates")}
                   </button>
@@ -643,9 +652,13 @@ export function TaskBoardView({
               </select>
               <button
                 onClick={async () => {
-                  await api.crossReviewTask(activeTask.id, reviewerId);
-                  setActionMsg(tr("交叉代码审查意见已发送至讨论群", "Cross-review posted to channel"));
-                  await onRefreshAll();
+                  try {
+                    await api.crossReviewTask(activeTask.id, reviewerId);
+                    setActionMsg(tr("交叉代码审查意见已发送至讨论群", "Cross-review posted to channel"));
+                    await onRefreshAll();
+                  } catch (err) {
+                    setActionMsg(tr(`交叉审查失败: ${String(err)}`, `Cross-review failed: ${String(err)}`));
+                  }
                 }}
                 className="h-8 px-3 rounded-lg bg-[#F5F6F7] hover:bg-[#EBEDF0] text-[#1F2329] text-[12.5px] inline-flex items-center gap-1.5"
               >
@@ -654,9 +667,13 @@ export function TaskBoardView({
               <button
                 type="button"
                 onClick={async () => {
-                  const res = await api.mergePreflight(activeTask.id);
-                  setPreflightResult(res);
-                  setActionMsg(res.summary);
+                  try {
+                    const res = await api.mergePreflight(activeTask.id);
+                    setPreflightResult(res);
+                    setActionMsg(res.summary);
+                  } catch (err) {
+                    setActionMsg(tr(`冲突预检失败: ${String(err)}`, `Preflight failed: ${String(err)}`));
+                  }
                 }}
                 title={tr(
                   "使用 git merge-tree 零代价预检分支合并冲突，不触碰主工作区",
@@ -667,6 +684,7 @@ export function TaskBoardView({
                 <GitBranch className="w-4 h-4" /> {tr("冲突预检", "Conflict Check")}
               </button>
               <button
+                disabled={activeTask.status === "running"}
                 onClick={async () => {
                   try {
                     await api.reviewTask(activeTask.id, "approve_merge", tr("审批通过并合并主分支", "Approved & merged to main"));
@@ -676,27 +694,37 @@ export function TaskBoardView({
                     setActionMsg(tr(`合并失败: ${String(err)}`, `Merge failed: ${String(err)}`));
                   }
                 }}
-                className="h-8 px-3 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
+                className="h-8 px-3 rounded-lg bg-[#059669] hover:bg-[#047857] disabled:opacity-40 text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
               >
                 <GitMerge className="w-4 h-4" /> {tr("批准并合并分支", "Approve & Merge")}
               </button>
               <button
+                disabled={activeTask.status === "running"}
                 onClick={async () => {
-                  await api.reviewTask(activeTask.id, "approve", tr("标记完成", "Marked done"));
-                  setActionMsg(tr("已标记为完成", "Marked as done"));
-                  await onRefreshAll();
+                  try {
+                    await api.reviewTask(activeTask.id, "approve", tr("标记完成", "Marked done"));
+                    setActionMsg(tr("已标记为完成", "Marked as done"));
+                    await onRefreshAll();
+                  } catch (err) {
+                    setActionMsg(tr(`操作失败: ${String(err)}`, `Action failed: ${String(err)}`));
+                  }
                 }}
-                className="h-8 px-3 rounded-lg bg-[#EBF2FF] hover:bg-[#DCE8FF] text-[#3370FF] text-[12.5px] inline-flex items-center gap-1.5"
+                className="h-8 px-3 rounded-lg bg-[#EBF2FF] hover:bg-[#DCE8FF] disabled:opacity-40 text-[#3370FF] text-[12.5px] inline-flex items-center gap-1.5"
               >
                 <Check className="w-4 h-4" /> {tr("仅标记完成", "Mark Done")}
               </button>
               <button
+                disabled={activeTask.status === "running"}
                 onClick={async () => {
-                  await api.reviewTask(activeTask.id, "reject", tr("打回修改", "Changes requested"));
-                  setActionMsg(tr("已打回为待执行", "Returned to To Do"));
-                  await onRefreshAll();
+                  try {
+                    await api.reviewTask(activeTask.id, "reject", tr("打回修改", "Changes requested"));
+                    setActionMsg(tr("已打回为待执行", "Returned to To Do"));
+                    await onRefreshAll();
+                  } catch (err) {
+                    setActionMsg(tr(`打回失败: ${String(err)}`, `Reject failed: ${String(err)}`));
+                  }
                 }}
-                className="h-8 px-3 rounded-lg bg-[#FEECEB] text-[#F54A45] text-[12.5px] inline-flex items-center gap-1.5"
+                className="h-8 px-3 rounded-lg bg-[#FEECEB] disabled:opacity-40 text-[#F54A45] text-[12.5px] inline-flex items-center gap-1.5"
               >
                 <RotateCcw className="w-3.5 h-3.5" /> {tr("打回", "Reject")}
               </button>
@@ -729,7 +757,10 @@ export function TaskBoardView({
                     {preflightResult.can_merge
                       ? tr("✅ 合并预检通过", "✅ Merge preflight passed")
                       : tr("❌ 合并预检拦截冲突", "❌ Merge conflicts detected")}
-                    （{preflightResult.branch_name || "-"} → {preflightResult.base_branch || "-"}）
+                    {tr(
+                      `（${preflightResult.branch_name || "-"} → ${preflightResult.base_branch || "-"}）`,
+                      ` (${preflightResult.branch_name || "-"} → ${preflightResult.base_branch || "-"})`
+                    )}
                   </span>
                   <button
                     type="button"
@@ -765,24 +796,27 @@ export function TaskBoardView({
               persistedComments={activeTask.review_comments || []}
               disabled={activeTask.status === "running"}
               onSubmitReject={async (comments, summary, autoRerun) => {
-                await api.reviewTask(
-                  activeTask.id,
-                  "reject",
-                  summary || tr(`附 ${comments.length} 条行级 Diff 批注打回修改`, `Rejected with ${comments.length} line comments`),
-                  { comments, auto_rerun: autoRerun }
-                );
-                setActionMsg(
-                  autoRerun
-                    ? tr(
-                        `已带 ${comments.length} 条行级批注打回并自动触发原工作区续修`,
-                        `Rejected with ${comments.length} line comments — auto-fixing in worktree`
-                      )
-                    : tr(
-                        `已带 ${comments.length} 条行级批注打回为待执行`,
-                        `Rejected with ${comments.length} line comments`
-                      )
-                );
-                await onRefreshAll();
+                try {
+                  await api.reviewTask(activeTask.id, "reject", summary, {
+                    comments,
+                    auto_rerun: autoRerun,
+                  });
+                  setActionMsg(
+                    autoRerun
+                      ? tr(
+                          `已带 ${comments.length} 条行级批注打回并自动触发原工作区续修`,
+                          `Rejected with ${comments.length} line comments — auto-fixing in worktree`
+                        )
+                      : tr(
+                          `已带 ${comments.length} 条行级批注打回为待执行`,
+                          `Rejected with ${comments.length} line comments`
+                        )
+                  );
+                  await onRefreshAll();
+                } catch (err) {
+                  setActionMsg(tr(`批注打回失败: ${String(err)}`, `Failed to submit review comments: ${String(err)}`));
+                  throw err;
+                }
               }}
             />
           </>

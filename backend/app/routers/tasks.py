@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 
 from fastapi import APIRouter, HTTPException
 
@@ -224,6 +225,8 @@ async def rerun_task_gates(task_id: str):
         task = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if not task:
             raise HTTPException(404, "Task not found")
+        if task["status"] == "running" or task_id in orchestrator._active_task_ids:
+            raise HTTPException(409, "任务正在执行中，请先停止或等待完成后再重跑门禁")
         ch = conn.execute("SELECT * FROM channels WHERE id = ?", (task["channel_id"],)).fetchone()
         if not ch:
             raise HTTPException(404, "Channel not found")
@@ -331,7 +334,12 @@ async def review_task(task_id: str, body: TaskReviewRequest):
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if not row:
             raise HTTPException(404, "Task not found")
+        if row["status"] == "running" or task_id in orchestrator._active_task_ids:
+            raise HTTPException(409, "任务正在执行中，请先停止或等待完成后再评审或合并")
         ch = conn.execute("SELECT * FROM channels WHERE id = ?", (row["channel_id"],)).fetchone()
+
+    if body.action == "reject" and body.auto_rerun and not (ch and ch["workspace_path"]):
+        raise HTTPException(400, "项目未绑定本地工作目录 (workspace_path)，无法自动回喂续修")
 
     merge_note = ""
     if body.action == "approve_merge":
@@ -354,7 +362,9 @@ async def review_task(task_id: str, body: TaskReviewRequest):
 
     now = utc_now()
     next_comments_json: str | None = None
-    if body.action == "reject" and body.comments:
+    summary_text = (body.comment or "").strip()
+    is_generic_reject_note = summary_text in ("", "打回修改", "Changes requested")
+    if body.action == "reject" and (body.comments or not is_generic_reject_note):
         try:
             existing_comments = json.loads(
                 (row["review_comments_json"] if "review_comments_json" in row.keys() else "[]") or "[]"
@@ -366,6 +376,7 @@ async def review_task(task_id: str, body: TaskReviewRequest):
         for c in body.comments:
             existing_comments.append(
                 {
+                    "id": uuid.uuid4().hex[:10],
                     "file": c.file.strip(),
                     "line": int(c.line),
                     "side": c.side,
@@ -373,6 +384,19 @@ async def review_task(task_id: str, body: TaskReviewRequest):
                     "comment": c.comment.strip(),
                     "resolved": False,
                     "created_at": c.created_at or now,
+                }
+            )
+        if not is_generic_reject_note:
+            existing_comments.append(
+                {
+                    "id": uuid.uuid4().hex[:10],
+                    "file": "(summary)",
+                    "line": 0,
+                    "side": "file",
+                    "code_snippet": "",
+                    "comment": summary_text[:2000],
+                    "resolved": False,
+                    "created_at": now,
                 }
             )
         next_comments_json = json.dumps(existing_comments[-80:], ensure_ascii=False)

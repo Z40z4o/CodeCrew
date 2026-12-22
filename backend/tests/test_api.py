@@ -2050,14 +2050,18 @@ def test_phase1_claude_code_runner_parsing_and_api(client: TestClient):
             mode="chat",
             model="sonnet",
             reasoning_effort="medium",
+            allow_native_skills=False,
         ),
         resume_id="",
     )
     assert "-p" in cmd_chat and "stream-json" in cmd_chat and "--verbose" in cmd_chat
+    assert "--include-partial-messages" in cmd_chat
     assert "--model" in cmd_chat and "sonnet" in cmd_chat
     assert "--effort" in cmd_chat and "medium" in cmd_chat
     assert "--append-system-prompt" in cmd_chat
-    assert "--permission-mode" in cmd_chat and "plan" in cmd_chat
+    assert "--permission-mode" in cmd_chat and "default" in cmd_chat
+    assert "--disallowedTools" in cmd_chat
+    assert "--strict-mcp-config" in cmd_chat
     assert "--resume" not in cmd_chat
 
     cmd_work_resume = runner._build_cmd(
@@ -2070,10 +2074,12 @@ def test_phase1_claude_code_runner_parsing_and_api(client: TestClient):
             reasoning_effort="xhigh",
         ),
         resume_id="claude-sess-99",
+        mcp_config_path="/tmp/hub_mcp.json",
     )
     assert "--resume" in cmd_work_resume and "claude-sess-99" in cmd_work_resume
     assert "--append-system-prompt" not in cmd_work_resume  # avoids busting prompt cache on resume
     assert "bypassPermissions" in cmd_work_resume
+    assert "--mcp-config" in cmd_work_resume and "/tmp/hub_mcp.json" in cmd_work_resume
     assert "max" in cmd_work_resume  # xhigh maps cleanly to max
 
     # 2. Verify NDJSON stream parsing & Anthropic cache token normalization
@@ -2236,25 +2242,237 @@ def test_phase1_complete_worktree_diff_and_line_comment_reject(client: TestClien
     assert r_rej.status_code == 200
     rej_data = r_rej.json()
     assert rej_data["status"] == "todo"
-    assert len(rej_data["review_comments"]) == 1
+    assert len(rej_data["review_comments"]) == 2
     assert rej_data["review_comments"][0]["file"] == "src/helper.py"
     assert rej_data["review_comments"][0]["line"] == 2
     assert rej_data["review_comments"][0]["resolved"] is False
+    assert rej_data["review_comments"][1]["file"] == "(summary)"
+    assert "None inputs" in rej_data["review_comments"][1]["comment"]
 
     # Chat message mentions the anchored file:line comment
     msgs = client.get(f"/api/channels/{ch['id']}/messages").json()
     assert any("src/helper.py:L2" in m["content"] for m in msgs)
 
-    # Re-run task synchronously: runner MUST receive the exact line-level review feedback, and resolve comments on success!
+    # Re-run task synchronously: runner MUST receive both line comment and overall summary, and resolve them on success!
     r_run2 = client.post(f"/api/tasks/{task['id']}/run?sync=true")
     assert r_run2.status_code == 200
     assert len(work_prompts) == 2
     assert "行级 Diff 审查打回批注" in work_prompts[1]
     assert "src/helper.py:L2" in work_prompts[1]
     assert "Check a is not None" in work_prompts[1]
+    assert "Please guard against None inputs" in work_prompts[1]
     run2_data = r_run2.json()
     assert run2_data["status"] == "in_review"
-    assert run2_data["review_comments"][0]["resolved"] is True
+    assert all(c["resolved"] is True for c in run2_data["review_comments"])
+
+
+def test_phase1_code_review_regressions(client: TestClient, tmp_path: Path):
+    import asyncio
+    import json as _json
+    import subprocess
+    import sys
+    from app.database import db_session
+    from app.services.orchestrator import orchestrator as _orch
+    from app.services.runners import set_mock_runner
+    from app.services.runners.base import AgentRunner, RunnerRequest, RunnerResult
+    from app.services.runners.claude_code_runner import (
+        ClaudeCodeRunner,
+        _resolve_claude_argv_prefix,
+    )
+    from app.services.workspace_service import capture_worktree_diff, prepare_task_worktree
+
+    # 1. Chinese / non-ASCII filenames in git worktree diff must NOT be mangled by core.quotepath
+    ws_zh = tmp_path / "zh_repo"
+    branch, wt_str = prepare_task_worktree(str(ws_zh), "t-zh-files")
+    wt = Path(wt_str)
+    (wt / "文档").mkdir(parents=True, exist_ok=True)
+    (wt / "文档" / "设计方案.md").write_text("# 架构\n第一行\n", encoding="utf-8")
+    diff_zh = capture_worktree_diff(str(wt), str(ws_zh))
+    assert "diff --git a/文档/设计方案.md b/文档/设计方案.md" in diff_zh
+    assert "+# 架构" in diff_zh
+    assert "/346/" not in diff_zh
+
+    # Unborn HEAD repo must NOT leak `fatal: ambiguous argument 'HEAD'` into GIT DIFF
+    empty_git = tmp_path / "unborn_repo"
+    empty_git.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init"], cwd=str(empty_git), check=True, capture_output=True)
+    (empty_git / "notes.txt").write_text("hello unborn\n", encoding="utf-8")
+    diff_unborn = capture_worktree_diff(str(empty_git), "")
+    assert "fatal:" not in diff_unborn.lower()
+    assert "diff --git a/notes.txt b/notes.txt" in diff_unborn
+
+    # 2. Windows `.cmd` shim resolution & multiline system_prompt safety
+    runner = ClaudeCodeRunner()
+    fake_cmd = tmp_path / "claude.cmd"
+    fake_cmd.write_text("@echo off\r\necho dummy\r\n", encoding="utf-8")
+    req_multi = RunnerRequest(
+        prompt="hi",
+        system_prompt="Line 1\nLine 2 & pipe | test",
+        mode="chat",
+        model="sonnet",
+        reasoning_effort="low",
+    )
+    if sys.platform == "win32":
+        # Unresolvable .cmd must embed system prompt into stdin instead of passing `--append-system-prompt`
+        assert runner._should_embed_system_prompt(str(fake_cmd), req_multi, "") is True
+        cmd_for_wrapper = runner._build_cmd(str(fake_cmd), req_multi, "")
+        assert "--append-system-prompt" not in cmd_for_wrapper
+
+        # Resolvable npm shim resolves directly to [node, cli.js] when node is installed
+        js_entry = tmp_path / "node_modules" / "@anthropic-ai" / "claude-code" / "cli.js"
+        js_entry.parent.mkdir(parents=True, exist_ok=True)
+        js_entry.write_text("console.log('ok');\n", encoding="utf-8")
+        npm_cmd = tmp_path / "npm_claude.cmd"
+        npm_cmd.write_text(
+            '@echo off\r\n"%dp0%\\node.exe" "%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*\r\n',
+            encoding="utf-8",
+        )
+        prefix, is_wrap = _resolve_claude_argv_prefix(str(npm_cmd))
+        import shutil
+
+        if shutil.which("node"):
+            assert is_wrap is False
+            assert len(prefix) == 2 and prefix[1].endswith("cli.js")
+
+    # Huge system_prompt (>6000 chars) also embeds in stdin on all platforms
+    req_huge = RunnerRequest(prompt="hi", system_prompt="A" * 7000, mode="chat")
+    assert runner._should_embed_system_prompt("claude", req_huge, "") is True
+    assert "--append-system-prompt" not in runner._build_cmd("claude", req_huge, "")
+
+    # 3. `/review` and `/run-gates` return 409 when task is running; `auto_rerun=True` returns 400 without workspace_path
+    client.patch("/api/agents/coder", json={"engine": "mock"})
+    ch_no_ws = client.post(
+        "/api/channels",
+        json={"name": "NoWsGroup", "workspace_path": "", "member_agent_ids": ["coder"]},
+    ).json()
+    with db_session() as conn:
+        conn.execute("UPDATE channels SET workspace_path = '' WHERE id = ?", (ch_no_ws["id"],))
+    t_no_ws = client.post(
+        "/api/tasks",
+        json={"channel_id": ch_no_ws["id"], "title": "No WS Task", "assigned_to_agent_id": "coder"},
+    ).json()
+
+    r_bad_rerun = client.post(
+        f"/api/tasks/{t_no_ws['id']}/review",
+        json={
+            "action": "reject",
+            "auto_rerun": True,
+            "comments": [{"file": "a.py", "line": 1, "side": "new", "comment": "fix"}],
+        },
+    )
+    assert r_bad_rerun.status_code == 400
+
+    _orch._active_task_ids.add(t_no_ws["id"])
+    try:
+        r_rev_409 = client.post(
+            f"/api/tasks/{t_no_ws['id']}/review",
+            json={"action": "approve", "comment": "ok"},
+        )
+        assert r_rev_409.status_code == 409
+        r_gate_409 = client.post(f"/api/tasks/{t_no_ws['id']}/run-gates")
+        assert r_gate_409.status_code == 409
+    finally:
+        _orch._active_task_ids.discard(t_no_ws["id"])
+
+    # 4. Precise comment resolution snapshot: comment inserted mid-run must remain unresolved!
+    ch_snap = client.post(
+        "/api/channels",
+        json={"name": "SnapshotGroup", "workspace_path": str(ws_zh), "member_agent_ids": ["coder"]},
+    ).json()
+    t_snap = client.post(
+        "/api/tasks",
+        json={"channel_id": ch_snap["id"], "title": "Snapshot Task", "assigned_to_agent_id": "coder"},
+    ).json()
+
+    # Seed 1 initial unresolved comment
+    client.post(
+        f"/api/tasks/{t_snap['id']}/review",
+        json={
+            "action": "reject",
+            "auto_rerun": False,
+            "comments": [{"file": "a.py", "line": 5, "side": "new", "comment": "old comment"}],
+        },
+    )
+
+    class MidRunMutatingRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            # Simulate a brand-new comment appearing in DB while worker is mid-execution
+            with db_session() as conn:
+                cur_row = conn.execute(
+                    "SELECT review_comments_json FROM tasks WHERE id = ?", (t_snap["id"],)
+                ).fetchone()
+                arr = _json.loads(cur_row["review_comments_json"] or "[]")
+                arr.append(
+                    {
+                        "id": "late-999",
+                        "file": "b.py",
+                        "line": 9,
+                        "side": "new",
+                        "comment": "late concurrent comment",
+                        "resolved": False,
+                        "created_at": "2099-01-01T00:00:00Z",
+                    }
+                )
+                conn.execute(
+                    "UPDATE tasks SET review_comments_json = ? WHERE id = ?",
+                    (_json.dumps(arr), t_snap["id"]),
+                )
+            return RunnerResult(ok=True, output="Fixed old comment.", engine="mock", session_id="s-snap")
+
+    set_mock_runner(MidRunMutatingRunner())
+    res_snap = client.post(f"/api/tasks/{t_snap['id']}/run?sync=true")
+    assert res_snap.status_code == 200
+    rc_after = res_snap.json()["review_comments"]
+    old_c = next(c for c in rc_after if c["comment"] == "old comment")
+    late_c = next(c for c in rc_after if c["comment"] == "late concurrent comment")
+    assert old_c["resolved"] is True
+    assert late_c["resolved"] is False
+
+    # 5. MCP `hub_get_diff` passes base_workspace_path even when base branch is custom (`develop`)
+    ws_dev = tmp_path / "dev_repo"
+    ws_dev.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-b", "develop"], cwd=str(ws_dev), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Tester"], cwd=str(ws_dev), check=True)
+    subprocess.run(["git", "config", "user.email", "t@local"], cwd=str(ws_dev), check=True)
+    (ws_dev / "app.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(ws_dev), check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=str(ws_dev), check=True, capture_output=True)
+
+    ch_dev = client.post(
+        "/api/channels",
+        json={"name": "DevelopBranchGroup", "workspace_path": str(ws_dev), "member_agent_ids": ["coder"]},
+    ).json()
+    t_dev = client.post(
+        "/api/tasks",
+        json={"channel_id": ch_dev["id"], "title": "Develop Diff", "assigned_to_agent_id": "coder"},
+    ).json()
+    b_dev, wt_dev_str = prepare_task_worktree(str(ws_dev), t_dev["id"])
+    wt_dev = Path(wt_dev_str)
+    (wt_dev / "app.py").write_text("x = 2\n", encoding="utf-8")
+    subprocess.run(["git", "config", "user.name", "Tester"], cwd=str(wt_dev), check=True)
+    subprocess.run(["git", "config", "user.email", "t@local"], cwd=str(wt_dev), check=True)
+    subprocess.run(["git", "add", "app.py"], cwd=str(wt_dev), check=True)
+    subprocess.run(["git", "commit", "-m", "feat: x=2"], cwd=str(wt_dev), check=True, capture_output=True)
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE tasks SET branch_name = ?, worktree_path = ? WHERE id = ?",
+            (b_dev, wt_dev_str, t_dev["id"]),
+        )
+    mcp_diff_res = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 901,
+            "method": "tools/call",
+            "params": {"name": "hub_get_diff", "arguments": {"task_id": t_dev["id"]}},
+        },
+    )
+    assert mcp_diff_res.status_code == 200
+    mcp_payload = _json.loads(mcp_diff_res.json()["result"]["content"][0]["text"])
+    assert "+x = 2" in mcp_payload["git_diff"]
+
 
 
 

@@ -382,6 +382,11 @@ export default function App() {
           agyModels={health?.agy_models || []}
           codexModels={health?.codex_models || []}
           claudeModels={health?.claude_models || []}
+          installedEngines={{
+            agy: Boolean(health?.agy_bin || health?.agy_sdk),
+            codex: Boolean(health?.codex_bin),
+            claude: Boolean(health?.claude_bin),
+          }}
           codexModelEfforts={health?.codex_model_efforts || {}}
           isRunning={isRunning}
           queuedCount={queuedCount}

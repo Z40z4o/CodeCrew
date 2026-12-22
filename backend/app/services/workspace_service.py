@@ -8,9 +8,9 @@ from pathlib import Path
 from ..config import hidden_subprocess_kwargs
 
 
-def _run_git(cwd: Path, args: list[str]) -> tuple[int, str]:
+def _run_git(cwd: Path, args: list[str], *, include_stderr: bool = True) -> tuple[int, str]:
     proc = subprocess.run(
-        ["git", *args],
+        ["git", "-c", "core.quotepath=false", *args],
         cwd=str(cwd),
         capture_output=True,
         text=True,
@@ -18,6 +18,8 @@ def _run_git(cwd: Path, args: list[str]) -> tuple[int, str]:
         errors="replace",
         **hidden_subprocess_kwargs(),
     )
+    if not include_stderr:
+        return proc.returncode, (proc.stdout or "").rstrip("\r\n")
     out = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
     return proc.returncode, out.strip()
 
@@ -136,33 +138,36 @@ def capture_worktree_diff(worktree_path: str, base_workspace_path: str = "") -> 
             base_ref = mb
 
     if base_ref:
-        rc_ns, ns_out = _run_git(wt, ["diff", "--name-status", base_ref])
+        rc_ns, ns_out = _run_git(wt, ["diff", "--name-status", base_ref], include_stderr=False)
         if rc_ns == 0 and ns_out:
             for ln in ns_out.splitlines():
                 if ln.strip():
                     status_lines.append(ln.strip())
-        rc_d, d_out = _run_git(wt, ["diff", "--no-color", base_ref])
+        rc_d, d_out = _run_git(wt, ["diff", "--no-color", base_ref], include_stderr=False)
         if rc_d == 0 and d_out:
             diff_chunks.append(d_out)
     else:
-        _, st = _run_git(wt, ["status", "--short"])
-        if st:
+        rc_st, st = _run_git(wt, ["status", "--short"], include_stderr=False)
+        if rc_st == 0 and st:
             for ln in st.splitlines():
                 if ln.strip() and not ln.strip().startswith("??"):
                     status_lines.append(ln.strip())
-        _, d_head = _run_git(wt, ["diff", "--no-color", "HEAD"])
-        if d_head:
+        rc_head, d_head = _run_git(wt, ["diff", "--no-color", "HEAD"], include_stderr=False)
+        if rc_head == 0 and d_head:
             diff_chunks.append(d_head)
         else:
-            _, d_wt = _run_git(wt, ["diff", "--no-color"])
-            if d_wt:
+            rc_cached, d_cached = _run_git(wt, ["diff", "--no-color", "--cached"], include_stderr=False)
+            if rc_cached == 0 and d_cached:
+                diff_chunks.append(d_cached)
+            rc_wt, d_wt = _run_git(wt, ["diff", "--no-color"], include_stderr=False)
+            if rc_wt == 0 and d_wt:
                 diff_chunks.append(d_wt)
 
     # Include newly created untracked files as proper unified diffs so reviewers can annotate them line-by-line
-    rc_un, un_out = _run_git(wt, ["ls-files", "--others", "--exclude-standard"])
+    rc_un, un_out = _run_git(wt, ["ls-files", "--others", "--exclude-standard"], include_stderr=False)
     if rc_un == 0 and un_out:
         for rel in un_out.splitlines():
-            rel = rel.strip().replace("\\", "/")
+            rel = rel.strip().strip('"').replace("\\", "/")
             if not rel:
                 continue
             if set(rel.split("/")) & _SKIP_UNTRACKED_DIRS:
@@ -179,7 +184,14 @@ def capture_worktree_diff(worktree_path: str, base_workspace_path: str = "") -> 
     if dedup_status:
         parts.append("=== GIT STATUS ===\n" + "\n".join(dedup_status))
     if combined_diff:
-        parts.append("=== GIT DIFF ===\n" + combined_diff[:80000])
+        max_diff_chars = 80000
+        if len(combined_diff) > max_diff_chars:
+            diff_body = combined_diff[:max_diff_chars].rstrip("\n") + (
+                f"\n... (diff truncated at {max_diff_chars} chars; total {len(combined_diff)} chars)"
+            )
+        else:
+            diff_body = combined_diff
+        parts.append("=== GIT DIFF ===\n" + diff_body)
     if not parts:
         return "(工作区无代码变更)"
     return "\n\n".join(parts)

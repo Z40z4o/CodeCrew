@@ -408,7 +408,7 @@ export function NewAgentModal({
               checked={allowSkills}
               onChange={(e) => setAllowSkills(e.target.checked)}
             />
-            {tr("允许原生调用本地 agy / codex CLI 的 Skills 与插件", "Allow native local agy / codex CLI skills & plugins")}
+            {tr("允许原生调用本地 agy / codex / claude CLI 的 Skills 与插件", "Allow native local agy / codex / claude CLI skills & plugins")}
           </label>
         </div>
 

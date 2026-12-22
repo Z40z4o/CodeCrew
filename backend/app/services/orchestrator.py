@@ -29,7 +29,17 @@ from .spec_service import get_spec_context_for_work
 from .workspace_service import capture_worktree_diff, prepare_task_worktree
 
 _DIFF_FILE_RE = re.compile(r"^(?:M|A|D|R\d*|\?\?)\s+(.+)$", re.MULTILINE)
-_DIFF_HEADER_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$")
+_DIFF_HEADER_RE = re.compile(r'^diff --git "?a/(.+?)"? "?b/(.+?)"?$')
+
+
+def _comment_sig(c: dict[str, Any]) -> str:
+    cid = str(c.get("id") or "").strip()
+    if cid:
+        return f"id:{cid}"
+    return (
+        f"{c.get('file') or ''}:{c.get('line') or 0}:{c.get('side') or 'new'}:"
+        f"{c.get('created_at') or ''}:{c.get('comment') or ''}"
+    )
 
 
 def _extract_changed_files(git_diff: str) -> list[str]:
@@ -44,13 +54,13 @@ def _extract_changed_files(git_diff: str) -> list[str]:
         if not in_diff:
             m = _DIFF_FILE_RE.match(line.strip())
             if m:
-                fname = m.group(1).strip().split("\t")[-1].strip()
+                fname = m.group(1).strip().split("\t")[-1].strip().strip('"')
                 if fname and fname not in files:
                     files.append(fname)
         else:
             mh = _DIFF_HEADER_RE.match(line.strip())
             if mh:
-                fname = mh.group(2).strip()
+                fname = mh.group(2).strip().strip('"')
                 if fname and fname not in files:
                     files.append(fname)
     return files[:40]
@@ -1934,6 +1944,7 @@ class ChannelOrchestrator:
             total_turn_cache = 0
             iters_done = 0
             stopped_by_user = False
+            injected_comment_sigs: set[str] = set()
 
             async with self._get_worker_lock(task["channel_id"], agent["id"], agent["engine"]):
                 (
@@ -2016,12 +2027,16 @@ class ChannelOrchestrator:
                             if unresolved_comments:
                                 lines_fb = ["【行级 Diff 审查打回批注 — 请优先逐条精准修复】"]
                                 for idx_c, c in enumerate(unresolved_comments[:25], 1):
+                                    injected_comment_sigs.add(_comment_sig(c))
                                     f_name = str(c.get("file") or "").strip()
                                     l_no = int(c.get("line") or 0)
                                     side = str(c.get("side") or "new")
                                     snip = str(c.get("code_snippet") or "").strip()
                                     body = str(c.get("comment") or "").strip()
-                                    loc = f"{f_name}:L{l_no} ({side})" if l_no > 0 else f_name
+                                    if f_name == "(summary)":
+                                        loc = "总体修改要求"
+                                    else:
+                                        loc = f"{f_name}:L{l_no} ({side})" if l_no > 0 else f_name
                                     snip_part = f" | 代码: `{snip[:120]}`" if snip else ""
                                     lines_fb.append(f"{idx_c}. {loc}{snip_part}\n   修改要求: {body}")
                                 review_feedback_block = "\n".join(lines_fb) + "\n\n"
@@ -2200,17 +2215,20 @@ class ChannelOrchestrator:
 
             with db_session() as conn:
                 resolved_comments_json = None
-                if new_status == "in_review":
+                if new_status == "in_review" and injected_comment_sigs:
                     cur_rc_row = conn.execute(
                         "SELECT review_comments_json FROM tasks WHERE id = ?", (task_id,)
                     ).fetchone()
                     try:
                         rc_list = json.loads((cur_rc_row["review_comments_json"] if cur_rc_row else "[]") or "[]")
-                        if isinstance(rc_list, list) and any(not c.get("resolved") for c in rc_list if isinstance(c, dict)):
+                        if isinstance(rc_list, list):
+                            changed = False
                             for c in rc_list:
-                                if isinstance(c, dict):
+                                if isinstance(c, dict) and not c.get("resolved") and _comment_sig(c) in injected_comment_sigs:
                                     c["resolved"] = True
-                            resolved_comments_json = json.dumps(rc_list, ensure_ascii=False)
+                                    changed = True
+                            if changed:
+                                resolved_comments_json = json.dumps(rc_list, ensure_ascii=False)
                     except Exception:
                         resolved_comments_json = None
                 if resolved_comments_json is not None:

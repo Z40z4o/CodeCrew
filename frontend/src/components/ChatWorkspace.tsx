@@ -73,6 +73,7 @@ interface ChatWorkspaceProps {
   agyModels: string[];
   codexModels: string[];
   claudeModels?: string[];
+  installedEngines?: { agy: boolean; codex: boolean; claude: boolean };
   codexModelEfforts: Record<string, EffortType[]>;
   isRunning: boolean;
   queuedCount?: number;
@@ -133,6 +134,7 @@ export function ChatWorkspace({
   agyModels,
   codexModels,
   claudeModels = [],
+  installedEngines,
   codexModelEfforts,
   isRunning,
   queuedCount = 0,
@@ -329,6 +331,9 @@ export function ChatWorkspace({
     ? agentMap.get(channel.dm_agent_id)
     : undefined;
   const agyList = agyModels.length ? agyModels : AGY_MODEL_PRESETS;
+  const claudeList = claudeModels.length
+    ? claudeModels
+    : ["sonnet", "opus", "haiku", "claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"];
   const dmAgent = channel.type === "dm" ? memberAgents[0] : undefined;
   const handleQuickUpdateAgent = async (agent: Agent, patch: Partial<Agent>) => {
     setSavingAgentId(agent.id);
@@ -345,8 +350,8 @@ export function ChatWorkspace({
       : pickedAgent?.engine === "codex"
       ? codexModels
       : pickedAgent?.engine === "claude_code"
-      ? claudeModels
-      : Array.from(new Set([...agyList, ...codexModels, ...claudeModels]));
+      ? claudeList
+      : Array.from(new Set([...agyList, ...codexModels, ...claudeList]));
 
   const SUPPORTED_INLINE_IMG_TYPES = new Set([
     "image/png",
@@ -1287,10 +1292,27 @@ export function ChatWorkspace({
             const failedEngine = String(meta.failed_engine || "");
             const rawError = String(meta.raw_error || "");
             const isRawOpen = Boolean(expandedRawErrIds[m.id]);
-            const fallbackEngine: EngineType = failedEngine === "antigravity" ? "codex" : "antigravity";
+            const fallbackCandidates: EngineType[] =
+              failedEngine === "antigravity"
+                ? ["codex", "claude_code"]
+                : failedEngine === "claude_code"
+                ? ["codex", "antigravity"]
+                : ["antigravity", "claude_code"];
+            const isInstalled = (eng: EngineType) =>
+              eng === "antigravity"
+                ? Boolean(installedEngines?.agy)
+                : eng === "codex"
+                ? Boolean(installedEngines?.codex)
+                : eng === "claude_code"
+                ? Boolean(installedEngines?.claude)
+                : false;
+            const fallbackEngine: EngineType =
+              fallbackCandidates.find(isInstalled) || fallbackCandidates[0];
             const fallbackLabel =
               fallbackEngine === "antigravity"
                 ? tr("切 AGY 重试", "Retry on AGY")
+                : fallbackEngine === "claude_code"
+                ? tr("切 Claude 重试", "Retry on Claude")
                 : tr("切 Codex 重试", "Retry on Codex");
             return (
               <div
@@ -1345,6 +1367,8 @@ export function ChatWorkspace({
                                 override_model:
                                   fallbackEngine === "antigravity"
                                     ? agyList[0] || "gemini-4-neon-medium"
+                                    : fallbackEngine === "claude_code"
+                                    ? claudeList[0] || "sonnet"
                                     : codexModels[0] || "gpt-6.3-astra",
                                 override_effort: "medium",
                               });

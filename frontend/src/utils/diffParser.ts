@@ -29,8 +29,41 @@ export interface DiffTreeNode {
 }
 
 const HUNK_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@(.*)$/;
-const DIFF_GIT_RE = /^diff --git a\/(.+?) b\/(.+)$/;
 const STATUS_LINE_RE = /^(M|A|D|R\d*|\?\?)\s+(.+)$/;
+const QUOTED_DIFF_GIT_RE = /^diff --git "a\/((?:[^"\\]|\\.)+)" "b\/((?:[^"\\]|\\.)+)"$/;
+
+function unquoteGitPath(raw: string): string {
+  const s = raw.trim().split("\t")[0].trim();
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    return s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+  }
+  return s;
+}
+
+function parseDiffGitHeader(line: string): [string, string] | null {
+  if (!line.startsWith("diff --git ")) return null;
+  const mq = QUOTED_DIFF_GIT_RE.exec(line);
+  if (mq) {
+    return [unquoteGitPath(`"${mq[1]}"`), unquoteGitPath(`"${mq[2]}"`)];
+  }
+  const rest = line.slice("diff --git ".length);
+  if (!rest.startsWith("a/")) return null;
+  const body = rest.slice(2);
+  let searchFrom = 0;
+  let fallback: [string, string] | null = null;
+  while (true) {
+    const idx = body.indexOf(" b/", searchFrom);
+    if (idx < 0) break;
+    const oldP = body.slice(0, idx);
+    const newP = body.slice(idx + 3);
+    if (oldP === newP) {
+      return [oldP, newP];
+    }
+    fallback = [oldP, newP];
+    searchFrom = idx + 1;
+  }
+  return fallback;
+}
 
 export function parseUnifiedDiff(raw: string): ParsedDiffFile[] {
   if (!raw || !raw.trim() || raw.trim().startsWith("(工作区无代码变更")) {
@@ -47,7 +80,7 @@ export function parseUnifiedDiff(raw: string): ParsedDiffFile[] {
     if (statusIdx >= 0 && statusIdx < diffIdx) {
       statusSection = raw.slice(statusIdx + statusMarker.length, diffIdx).trim();
     }
-    diffSection = raw.slice(diffIdx + diffMarker.length).trim();
+    diffSection = raw.slice(diffIdx + diffMarker.length).replace(/^\r?\n/, "");
   } else if (raw.includes(statusMarker)) {
     statusSection = raw.slice(raw.indexOf(statusMarker) + statusMarker.length).trim();
     diffSection = "";
@@ -70,13 +103,18 @@ export function parseUnifiedDiff(raw: string): ParsedDiffFile[] {
     }
   };
 
-  for (const line of diffSection.split(/\r?\n/)) {
-    const mGit = DIFF_GIT_RE.exec(line);
-    if (mGit) {
+  const rawLines = diffSection.split(/\r?\n/);
+  if (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") {
+    rawLines.pop();
+  }
+
+  for (const line of rawLines) {
+    const gitPair = parseDiffGitHeader(line);
+    if (gitPair) {
       pushCurrent();
       cur = {
-        oldPath: mGit[1],
-        path: mGit[2],
+        oldPath: gitPair[0],
+        path: gitPair[1],
         status: "modified",
         isBinary: false,
         additions: 0,
@@ -89,7 +127,7 @@ export function parseUnifiedDiff(raw: string): ParsedDiffFile[] {
     if (!cur) {
       // Support raw unified diff snippets that start with `--- a/...` without `diff --git`
       if (line.startsWith("--- ")) {
-        const oldP = line.slice(4).replace(/^a\//, "").trim();
+        const oldP = unquoteGitPath(line.slice(4)).replace(/^a\//, "");
         cur = {
           oldPath: oldP,
           path: oldP === "/dev/null" ? "" : oldP,
@@ -103,43 +141,6 @@ export function parseUnifiedDiff(raw: string): ParsedDiffFile[] {
       continue;
     }
 
-    if (line.startsWith("new file mode")) {
-      cur.status = "added";
-      continue;
-    }
-    if (line.startsWith("deleted file mode")) {
-      cur.status = "deleted";
-      continue;
-    }
-    if (line.startsWith("rename from ")) {
-      cur.status = "renamed";
-      cur.oldPath = line.slice("rename from ".length).trim();
-      continue;
-    }
-    if (line.startsWith("rename to ")) {
-      cur.status = "renamed";
-      cur.path = line.slice("rename to ".length).trim();
-      continue;
-    }
-    if (line.startsWith("Binary file") || line.startsWith("GIT binary patch")) {
-      cur.isBinary = true;
-      continue;
-    }
-    if (line.startsWith("--- ")) {
-      const p = line.slice(4).trim();
-      if (p === "/dev/null") cur.status = "added";
-      continue;
-    }
-    if (line.startsWith("+++ ")) {
-      const p = line.slice(4).trim();
-      if (p === "/dev/null") {
-        cur.status = "deleted";
-      } else {
-        cur.path = p.replace(/^b\//, "");
-      }
-      continue;
-    }
-
     const mHunk = HUNK_RE.exec(line);
     if (mHunk) {
       if (curHunk) cur.hunks.push(curHunk);
@@ -149,38 +150,85 @@ export function parseUnifiedDiff(raw: string): ParsedDiffFile[] {
       continue;
     }
 
-    if (curHunk) {
-      if (line.startsWith("+")) {
-        cur.additions += 1;
-        curHunk.lines.push({
-          kind: "add",
-          oldLine: null,
-          newLine: newLn++,
-          content: line.slice(1),
-        });
-      } else if (line.startsWith("-")) {
-        cur.deletions += 1;
-        curHunk.lines.push({
-          kind: "del",
-          oldLine: oldLn++,
-          newLine: null,
-          content: line.slice(1),
-        });
-      } else if (line.startsWith("\\")) {
-        curHunk.lines.push({
-          kind: "meta",
-          oldLine: null,
-          newLine: null,
-          content: line,
-        });
-      } else {
-        curHunk.lines.push({
-          kind: "context",
-          oldLine: oldLn++,
-          newLine: newLn++,
-          content: line.startsWith(" ") ? line.slice(1) : line,
-        });
+    // File-level metadata headers ONLY exist before the first `@@` hunk of a file.
+    // Never run `--- `/`+++ ` header checks inside a hunk (deleting `-- comment` or adding `++ x` would corrupt path & line numbers!).
+    if (!curHunk) {
+      if (line.startsWith("new file mode")) {
+        cur.status = "added";
+        continue;
       }
+      if (line.startsWith("deleted file mode")) {
+        cur.status = "deleted";
+        continue;
+      }
+      if (line.startsWith("rename from ")) {
+        cur.status = "renamed";
+        cur.oldPath = unquoteGitPath(line.slice("rename from ".length));
+        continue;
+      }
+      if (line.startsWith("rename to ")) {
+        cur.status = "renamed";
+        cur.path = unquoteGitPath(line.slice("rename to ".length));
+        continue;
+      }
+      if (line.startsWith("Binary file") || line.startsWith("GIT binary patch")) {
+        cur.isBinary = true;
+        continue;
+      }
+      if (line.startsWith("--- ")) {
+        const p = unquoteGitPath(line.slice(4));
+        if (p === "/dev/null") cur.status = "added";
+        continue;
+      }
+      if (line.startsWith("+++ ")) {
+        const p = unquoteGitPath(line.slice(4));
+        if (p === "/dev/null") {
+          cur.status = "deleted";
+        } else {
+          cur.path = p.replace(/^b\//, "");
+        }
+        continue;
+      }
+      continue;
+    }
+
+    if (line.startsWith("+")) {
+      cur.additions += 1;
+      curHunk.lines.push({
+        kind: "add",
+        oldLine: null,
+        newLine: newLn++,
+        content: line.slice(1),
+      });
+    } else if (line.startsWith("-")) {
+      cur.deletions += 1;
+      curHunk.lines.push({
+        kind: "del",
+        oldLine: oldLn++,
+        newLine: null,
+        content: line.slice(1),
+      });
+    } else if (line.startsWith("\\") || line.startsWith("... (diff truncated")) {
+      curHunk.lines.push({
+        kind: "meta",
+        oldLine: null,
+        newLine: null,
+        content: line,
+      });
+    } else if (line.startsWith(" ")) {
+      curHunk.lines.push({
+        kind: "context",
+        oldLine: oldLn++,
+        newLine: newLn++,
+        content: line.slice(1),
+      });
+    } else if (line !== "") {
+      curHunk.lines.push({
+        kind: "context",
+        oldLine: oldLn++,
+        newLine: newLn++,
+        content: line,
+      });
     }
   }
   pushCurrent();

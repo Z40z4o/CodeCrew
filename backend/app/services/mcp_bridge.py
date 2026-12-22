@@ -234,11 +234,17 @@ async def execute_mcp_tool(name: str, arguments: dict[str, Any]) -> dict[str, An
             raise ValueError("hub_get_diff 需要提供 task_id")
         with db_session() as conn:
             row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            ch_row = (
+                conn.execute("SELECT workspace_path FROM channels WHERE id = ?", (row["channel_id"],)).fetchone()
+                if row
+                else None
+            )
         if not row:
             raise ValueError(f"Task {task_id} not found")
         task = _enrich_task_row(row)
+        base_ws = (ch_row["workspace_path"] or "") if ch_row else ""
         live_diff = (
-            capture_worktree_diff(task["worktree_path"])
+            capture_worktree_diff(task["worktree_path"], base_ws)
             if task.get("worktree_path")
             else (task.get("git_diff") or "")
         )
@@ -444,9 +450,9 @@ def register_hub_mcp_in_clis(mcp_url: Optional[str] = None) -> dict[str, Any]:
         codex_info = {"installed": False, "ok": False, "detail": "未检测到 codex CLI"}
 
     if claude_bin:
-        _run_cli_register([claude_bin, "mcp", "remove", "hub-mcp"])
+        _run_cli_register([claude_bin, "mcp", "remove", "--scope", "user", "hub-mcp"])
         claude_ok, claude_detail = _run_cli_register(
-            [claude_bin, "mcp", "add", "--transport", "http", "hub-mcp", url]
+            [claude_bin, "mcp", "add", "--scope", "user", "--transport", "http", "hub-mcp", url]
         )
         claude_info = {"installed": True, "ok": claude_ok, "detail": claude_detail}
     else:

@@ -6,7 +6,6 @@ import {
   FileCode2,
   FileMinus,
   FilePlus,
-  Folder,
   FolderOpen,
   MessageSquarePlus,
   RotateCcw,
@@ -59,7 +58,6 @@ export function DiffReviewViewer({
 }: DiffReviewViewerProps) {
   const { tr } = useI18n();
   const files = useMemo(() => parseUnifiedDiff(rawDiff), [rawDiff]);
-  const tree = useMemo(() => buildDiffFileTree(files), [files]);
 
   const [fileFilter, setFileFilter] = useState("");
   const [collapsedFiles, setCollapsedFiles] = useState<Record<string, boolean>>({});
@@ -73,15 +71,18 @@ export function DiffReviewViewer({
   const [drafts, setDrafts] = useState<DraftComment[]>([]);
   const [overallNote, setOverallNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const fileRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
-  // Reset drafts & anchor cleanly when switching tasks
+  // Reset drafts, filter & anchor cleanly when switching tasks
   useEffect(() => {
     setDrafts([]);
+    setFileFilter("");
     setActiveAnchor(null);
     setAnchorText("");
     setOverallNote("");
+    setSubmitError(null);
     setCollapsedFiles({});
   }, [taskId]);
 
@@ -90,6 +91,31 @@ export function DiffReviewViewer({
     if (!q) return files;
     return files.filter((f) => f.path.toLowerCase().includes(q));
   }, [files, fileFilter]);
+
+  // Build directory tree from filtered files so empty parent directories disappear during search
+  const tree = useMemo(() => buildDiffFileTree(filteredFiles), [filteredFiles]);
+
+  // Identify persisted comments that cannot anchor to any visible file/hunk line (e.g. overall summary or shifted/removed lines)
+  const unanchoredComments = useMemo(() => {
+    if (!persistedComments.length) return [];
+    const fileSet = new Set(files.map((f) => f.path));
+    const lineKeySet = new Set<string>();
+    for (const f of files) {
+      for (const h of f.hunks) {
+        for (const ln of h.lines) {
+          if (ln.kind === "meta") continue;
+          const side = ln.kind === "del" ? "old" : "new";
+          const num = side === "old" ? ln.oldLine : ln.newLine;
+          if (num !== null) lineKeySet.add(`${f.path}|${side}|${num}`);
+        }
+      }
+    }
+    return persistedComments.filter((c) => {
+      if (!fileSet.has(c.file)) return true;
+      if (c.line === 0 || c.side === "file") return false;
+      return !lineKeySet.has(`${c.file}|${c.side}|${c.line}`);
+    });
+  }, [files, persistedComments]);
 
   const totalAdd = useMemo(() => files.reduce((s, f) => s + f.additions, 0), [files]);
   const totalDel = useMemo(() => files.reduce((s, f) => s + f.deletions, 0), [files]);
@@ -121,8 +147,9 @@ export function DiffReviewViewer({
   };
 
   const handleDispatchReject = async (autoRerun: boolean) => {
-    if (drafts.length === 0 || submitting) return;
+    if (drafts.length === 0 || submitting || disabled) return;
     setSubmitting(true);
+    setSubmitError(null);
     try {
       const payload: DiffCommentItem[] = drafts.map(
         ({ file, line, side, code_snippet, comment }) => ({
@@ -137,6 +164,8 @@ export function DiffReviewViewer({
       setDrafts([]);
       setOverallNote("");
       setActiveAnchor(null);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : String(err));
     } finally {
       setSubmitting(false);
     }
@@ -166,12 +195,6 @@ export function DiffReviewViewer({
         );
       }
       const f = node.file!;
-      if (
-        fileFilter.trim() &&
-        !f.path.toLowerCase().includes(fileFilter.trim().toLowerCase())
-      ) {
-        return null;
-      }
       const st = FILE_STATUS_BADGE[f.status];
       const cCount = commentCountByFile.get(f.path) || 0;
       return (
@@ -316,6 +339,50 @@ export function DiffReviewViewer({
         </div>
       )}
 
+      {submitError && (
+        <div className="px-3 py-2 rounded-xl bg-[#FEECEB] border border-[#FECDCA] text-[#D92D20] text-[12px] flex items-center justify-between gap-2">
+          <span>{submitError}</span>
+          <button type="button" onClick={() => setSubmitError(null)} className="shrink-0 opacity-70 hover:opacity-100">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Overall / Historical / Unanchored Review Comments */}
+      {unanchoredComments.length > 0 && (
+        <div className="p-3 rounded-xl bg-[#FAFAFB] border border-[#E5E6EB] space-y-1.5 text-[12px]">
+          <div className="font-semibold text-[#1F2329] text-[11.5px]">
+            {tr(
+              `总体 / 历史行级批注 (${unanchoredComments.length})`,
+              `Summary & Historical Review Comments (${unanchoredComments.length})`
+            )}
+          </div>
+          <div className="space-y-1">
+            {unanchoredComments.map((c, idx) => (
+              <div
+                key={`unanchored-${idx}`}
+                className={`px-2.5 py-1.5 rounded-lg border flex items-start gap-2 ${
+                  c.resolved
+                    ? "bg-[#F0FDF4] border-[#BBF7D0]"
+                    : "bg-[#FFFBEB] border-[#FDE68A]"
+                }`}
+              >
+                {c.resolved && <CheckCircle2 className="w-3.5 h-3.5 text-[#059669] mt-0.5 shrink-0" />}
+                <div className="space-y-0.5 min-w-0">
+                  <div className="text-[10.5px] font-semibold text-[#646A73] font-mono">
+                    {c.file === "(summary)"
+                      ? tr("总体修改要求", "Overall summary")
+                      : `${c.file}${c.line > 0 ? `:L${c.line}` : ""}`}{" "}
+                    · {c.resolved ? tr("已修复", "Resolved") : tr("待修复", "Pending fix")}
+                  </div>
+                  <div className="text-[#1F2329] font-sans">{c.comment}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Split Layout: File Tree + Collapsible Per-File Unified Diff */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
         {/* Left Changed Files Tree */}
@@ -375,7 +442,7 @@ export function DiffReviewViewer({
                     ) : file.status === "deleted" ? (
                       <FileMinus className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />
                     ) : (
-                      <Folder className="w-3.5 h-3.5 text-[#3370FF] shrink-0" />
+                      <FileCode2 className="w-3.5 h-3.5 text-[#3370FF] shrink-0" />
                     )}
                     <span className="font-mono text-[12px] font-medium text-[#1F2329] truncate">
                       {file.path}
@@ -386,7 +453,9 @@ export function DiffReviewViewer({
                     {file.deletions > 0 && <span className="text-[#DC2626]">-{file.deletions}</span>}
                     <button
                       type="button"
+                      disabled={disabled}
                       onClick={() => {
+                        if (disabled) return;
                         setCollapsedFiles((prev) => ({ ...prev, [file.path]: false }));
                         setActiveAnchor({
                           file: file.path,
@@ -396,7 +465,7 @@ export function DiffReviewViewer({
                         });
                         setAnchorText("");
                       }}
-                      className="px-1.5 py-0.5 rounded bg-white border border-[#DEE0E3] hover:border-[#3370FF] hover:text-[#3370FF] text-[#646A73] font-sans text-[10.5px] inline-flex items-center gap-1"
+                      className="px-1.5 py-0.5 rounded bg-white border border-[#DEE0E3] hover:border-[#3370FF] hover:text-[#3370FF] disabled:opacity-40 disabled:cursor-not-allowed text-[#646A73] font-sans text-[10.5px] inline-flex items-center gap-1"
                     >
                       <MessageSquarePlus className="w-3 h-3" /> {tr("批注文件", "Comment")}
                     </button>
@@ -418,7 +487,13 @@ export function DiffReviewViewer({
                             autoFocus
                             value={anchorText}
                             onChange={(e) => setAnchorText(e.target.value)}
-                            placeholder={tr("输入具体修改要求...", "Describe the requested change...")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                                e.preventDefault();
+                                addDraftComment();
+                              }
+                            }}
+                            placeholder={tr("输入具体修改要求（Ctrl+Enter 快速加入）...", "Describe the requested change (Ctrl+Enter to add)...")}
                             className="w-full p-2 rounded-lg bg-white border border-[#FCD34D] text-[12px] outline-none focus:border-[#D97706]"
                           />
                           <div className="flex justify-end gap-1.5">
@@ -431,8 +506,9 @@ export function DiffReviewViewer({
                             </button>
                             <button
                               type="button"
+                              disabled={!anchorText.trim()}
                               onClick={addDraftComment}
-                              className="px-3 py-1 rounded-md bg-[#3370FF] text-white text-[11.5px] font-medium"
+                              className="px-3 py-1 rounded-md bg-[#3370FF] hover:bg-[#245BDB] disabled:opacity-40 text-white text-[11.5px] font-medium"
                             >
                               {tr("加入批注清单", "Add Comment")}
                             </button>
@@ -504,7 +580,7 @@ export function DiffReviewViewer({
                               {hunk.lines.map((ln, li) => {
                                 const side: "new" | "old" = ln.kind === "del" ? "old" : "new";
                                 const lineNum = side === "old" ? ln.oldLine : ln.newLine;
-                                const canComment = lineNum !== null && ln.kind !== "meta";
+                                const canComment = !disabled && lineNum !== null && ln.kind !== "meta";
                                 const isEditingHere = Boolean(
                                   activeAnchor &&
                                     activeAnchor.file === file.path &&
@@ -538,6 +614,8 @@ export function DiffReviewViewer({
                                     <tr
                                       onClick={() => {
                                         if (!canComment || lineNum === null) return;
+                                        // Do not hijack mouse drag-to-copy text selection inside code lines
+                                        if (window.getSelection()?.toString()) return;
                                         setActiveAnchor({
                                           file: file.path,
                                           line: lineNum,

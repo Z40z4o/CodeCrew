@@ -158,6 +158,8 @@ def _probe_cli_versions(force: bool = False) -> dict:
                 [codex_bin, "--version"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=3,
                 **hidden_subprocess_kwargs(),
             )
@@ -173,6 +175,8 @@ def _probe_cli_versions(force: bool = False) -> dict:
                 [agy_bin, "--version"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=3,
                 **hidden_subprocess_kwargs(),
             )
@@ -188,7 +192,9 @@ def _probe_cli_versions(force: bool = False) -> dict:
                 [claude_bin, "--version"],
                 capture_output=True,
                 text=True,
-                timeout=3,
+                encoding="utf-8",
+                errors="replace",
+                timeout=6,
                 **hidden_subprocess_kwargs(),
             )
             if proc.returncode == 0:

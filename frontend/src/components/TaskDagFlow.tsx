@@ -22,11 +22,11 @@ interface TaskDagFlowProps {
 }
 
 const NODE_W = 196;
-const NODE_H = 82;
+const NODE_H = 76;
 const COL_GAP = 48;
-const ROW_GAP = 16;
+const ROW_GAP = 18;
 const PAD_X = 12;
-const PAD_Y = 14;
+const PAD_Y = 24;
 
 const STATUS_STYLE: Record<
   TaskStatusType,
@@ -89,8 +89,8 @@ export function TaskDagFlow({
   const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
 
   const layout = useMemo(() => {
-    // Chronological order makes stage ordering intuitive (earliest created first)
-    const ordered = [...tasks].reverse();
+    // Explicit chronological sort makes stage layout deterministic regardless of WS update order
+    const ordered = [...tasks].sort((a, b) => (a.created_at || "").localeCompare(b.created_at || ""));
     const byId = new Map(ordered.map((t) => [t.id, t]));
     const depthMemo = new Map<string, number>();
 
@@ -140,9 +140,11 @@ export function TaskDagFlow({
       y1: number;
       x2: number;
       y2: number;
+      colSpan: number;
       satisfied: boolean;
       active: boolean;
     }> = [];
+    let hasSkipEdge = false;
     for (const t of ordered) {
       const targetPos = positions.get(t.id);
       if (!targetPos) continue;
@@ -150,17 +152,19 @@ export function TaskDagFlow({
         const srcPos = positions.get(depId);
         if (!srcPos || depId === t.id) continue;
         const src = srcPos.task;
+        // Match backend `is_dependency_satisfied`: `done`, or `in_review` with no failing gates (including 0 gates)
         const satisfied =
           src.status === "done" ||
-          (src.status === "in_review" &&
-            (src.gate_results || []).length > 0 &&
-            (src.gate_results || []).every((g) => g.ok));
+          (src.status === "in_review" && (src.gate_results || []).every((g) => g.ok));
+        const colSpan = Math.abs(targetPos.col - srcPos.col);
+        if (colSpan > 1) hasSkipEdge = true;
         edges.push({
           id: `${depId}->${t.id}`,
           x1: srcPos.x + NODE_W,
           y1: srcPos.y + NODE_H / 2,
           x2: targetPos.x,
           y2: targetPos.y + NODE_H / 2,
+          colSpan,
           satisfied,
           active: t.status === "running",
         });
@@ -171,9 +175,10 @@ export function TaskDagFlow({
       NODE_W + PAD_X * 2,
       colKeys.length * NODE_W + Math.max(0, colKeys.length - 1) * COL_GAP + PAD_X * 2
     );
+    const bottomPad = hasSkipEdge ? PAD_Y + 18 : 14;
     const height = Math.max(
-      NODE_H + PAD_Y * 2,
-      maxRows * NODE_H + Math.max(0, maxRows - 1) * ROW_GAP + PAD_Y * 2
+      NODE_H + PAD_Y + bottomPad,
+      maxRows * NODE_H + Math.max(0, maxRows - 1) * ROW_GAP + PAD_Y + bottomPad
     );
 
     return { colKeys, positions, edges, width, height };
@@ -291,7 +296,11 @@ export function TaskDagFlow({
               </defs>
               {layout.edges.map((e) => {
                 const dx = Math.max(24, (e.x2 - e.x1) * 0.5);
-                const d = `M ${e.x1} ${e.y1} C ${e.x1 + dx} ${e.y1}, ${e.x2 - dx} ${e.y2}, ${e.x2} ${e.y2}`;
+                // Bow long-span edges (e.g. Stage 1 -> Stage 3 on same row) smoothly below intermediate cards
+                const d =
+                  e.colSpan > 1 && Math.abs(e.y1 - e.y2) < NODE_H
+                    ? `M ${e.x1} ${e.y1} C ${e.x1 + 36} ${e.y1 + NODE_H * 0.78}, ${e.x2 - 36} ${e.y2 + NODE_H * 0.78}, ${e.x2} ${e.y2}`
+                    : `M ${e.x1} ${e.y1} C ${e.x1 + dx} ${e.y1}, ${e.x2 - dx} ${e.y2}, ${e.x2} ${e.y2}`;
                 const stroke = e.satisfied ? "#059669" : e.active ? "#3370FF" : "#C9CDD4";
                 const marker = e.satisfied
                   ? "url(#dag-arrow-done)"
@@ -328,9 +337,9 @@ export function TaskDagFlow({
                   onClick={() => onSelectTask(task.id)}
                   style={{
                     left: `${x}px`,
-                    top: `${y + 6}px`,
+                    top: `${y}px`,
                     width: `${NODE_W}px`,
-                    height: `${NODE_H - 6}px`,
+                    height: `${NODE_H}px`,
                   }}
                   className={`absolute rounded-xl border p-2.5 text-left transition flex flex-col justify-between shadow-[0_1px_2px_rgba(31,35,41,0.04)] ${
                     st.bg
