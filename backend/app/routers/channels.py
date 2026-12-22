@@ -196,6 +196,9 @@ async def update_channel(channel_id: str, body: ChannelUpdate):
 
 @router.delete("/{channel_id}")
 async def delete_channel(channel_id: str):
+    from ..services.chief_of_staff_service import chief_of_staff
+
+    chief_of_staff.stop_missions_for_channel(channel_id)
     orchestrator.stop_channel(channel_id)
     with db_session() as conn:
         row = conn.execute("SELECT id, type FROM channels WHERE id = ?", (channel_id,)).fetchone()

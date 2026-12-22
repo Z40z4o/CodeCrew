@@ -28,6 +28,11 @@ Every code task runs in an isolated Git Worktree branch with a visual **DAG Exec
 
 ![AI Company Hub — Task Board & Quality Gates](./docs/screenshots/task-board-gates-en.png)
 
+### Chief of Staff Mode · Autonomous Supervision & Non-Blocking Checkpoints
+Delegate a high-level goal to a Chief of Staff bot with **3 autonomy tiers**, **effort ceilings**, **auto-handoff on repeated rejections**, **mid-flight pivots**, **option-based human checkpoints** with preference memory capture, and a **1-Minute Executive Digest**.
+
+![AI Company Hub — Chief of Staff Mission Control](./docs/screenshots/chief-of-staff-en.png)
+
 ---
 
 ## Why AI Company Hub?
@@ -79,7 +84,14 @@ flowchart LR
 - **Conflict-Free Merge Pre-Check**: Uses `git merge-tree` to detect conflicts before touching your main working tree, plus DAG dependency auto-chaining and autonomous multi-iteration mode.
 - **Living `.hub/SPEC.md` & Local Preview Server**: Built-in project spec editor, one-click local web/3D preview server, and streaming drag-and-drop uploads to `uploads/`.
 
-### 4. Built-in `hub-mcp` Server
+### 4. Chief of Staff Mode (Autonomous Mission Supervision)
+- **One-Click Delegation & Channel Spin-Up**: Hand a high-level goal to any chosen Chief agent (inside an existing channel or by spinning up a fresh project channel automatically).
+- **3 Autonomy Tiers**: Choose **Strict** (approve plan & every milestone), **Balanced** (auto-plan, execute, review, reject/fix; escalate only human checkpoints & final merge), or **Autonomous** (sprint end-to-end to Executive Digest).
+- **Smart Effort Policy & Circuit Breakers**: Auto-select per-task reasoning effort under a hard **Effort Ceiling** (or lock manual fixed effort), cap rejections per task with **Auto-Handoff** to another coding agent, and enforce a net **Token Budget** circuit breaker.
+- **Non-Blocking Human Checkpoints & Preference Memory**: Approve, reject, or choose among structured option cards while independent parallel tasks keep running — check **"Remember preference"** to persist decisions directly into long-term Memory.
+- **Mid-Flight Pivots & 1-Minute Executive Digest**: Inject new requirements mid-run without discarding completed tasks, inspect every Chief delegation/review action in a transparent timeline, and receive a Markdown Executive Digest saved to `.hub/MISSION-*-DIGEST.md`.
+
+### 5. Built-in `hub-mcp` Server
 Expose your live virtual company workspace at `http://127.0.0.1:<port>/mcp` with **7 strongly typed MCP tools** so external MCP-capable assistants (such as WorkBuddy or Claude Desktop) can read channels, post updates, edit specs, inspect diffs, and assign tasks:
 
 | Tool | Purpose |
@@ -92,7 +104,7 @@ Expose your live virtual company workspace at `http://127.0.0.1:<port>/mcp` with
 | `hub_assign_task` | Create and dispatch an engineering task to an agent |
 | `hub_get_diff` | Inspect a task's isolated Git Worktree diff and gate status |
 
-### 5. True Silent Windows Desktop App & Bilingual UI (`EN / 中文`)
+### 6. True Silent Windows Desktop App & Bilingual UI (`EN / 中文`)
 - Packaged with `pywebview` (`edgechromium`) + PyInstaller into a single windowless `.exe` (`CREATE_NO_WINDOW` across every backend subprocess — zero flashing CMD windows, custom icon, single-instance lock).
 - Built-in **1-click English / Simplified Chinese (`EN / 中文`) UI switcher** in the navigation rail and Settings, with automatic browser locale detection and `localStorage` persistence.
 

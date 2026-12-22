@@ -1,6 +1,7 @@
 import {
   BookOpen,
   CheckSquare,
+  Compass,
   FolderGit2,
   Languages,
   MessageSquare,
@@ -9,15 +10,21 @@ import {
 } from "lucide-react";
 import { useI18n } from "../i18n";
 
-export type AppView = "messages" | "tasks" | "memories" | "artifacts" | "settings";
+export type AppView = "messages" | "tasks" | "chief" | "memories" | "artifacts" | "settings";
 
 interface AppRailProps {
   activeView: AppView;
   setActiveView: (v: AppView) => void;
   pendingTasksCount: number;
+  pendingCheckpointsCount?: number;
 }
 
-export function AppRail({ activeView, setActiveView, pendingTasksCount }: AppRailProps) {
+export function AppRail({
+  activeView,
+  setActiveView,
+  pendingTasksCount,
+  pendingCheckpointsCount = 0,
+}: AppRailProps) {
   const { locale, toggleLocale, tr } = useI18n();
 
   const navItems: Array<{
@@ -32,6 +39,12 @@ export function AppRail({ activeView, setActiveView, pendingTasksCount }: AppRai
       label: tr("任务", "Tasks"),
       icon: <CheckSquare className="w-5 h-5" />,
       badge: pendingTasksCount || undefined,
+    },
+    {
+      id: "chief",
+      label: tr("总控", "Chief"),
+      icon: <Compass className="w-5 h-5" />,
+      badge: pendingCheckpointsCount || undefined,
     },
     { id: "memories", label: tr("记忆", "Memory"), icon: <BookOpen className="w-5 h-5" /> },
     { id: "artifacts", label: tr("成果", "Files"), icon: <FolderGit2 className="w-5 h-5" /> },

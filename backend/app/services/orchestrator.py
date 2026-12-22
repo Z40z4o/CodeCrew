@@ -282,6 +282,12 @@ def _enrich_task_row(row: Any) -> dict[str, Any]:
         d["review_comments"] = json.loads(d.get("review_comments_json") or "[]")
     except Exception:
         d["review_comments"] = []
+    d["mission_id"] = str(d.get("mission_id") or "")
+    d["requires_boss_review"] = bool(d.get("requires_boss_review") or 0)
+    d["planned_effort"] = str(d.get("planned_effort") or "")
+    d["reject_count"] = int(d.get("reject_count") or 0)
+    d["handoff_count"] = int(d.get("handoff_count") or 0)
+    d["deliverable_type"] = str(d.get("deliverable_type") or "code")
     return d
 
 BroadcastFn = Callable[[str, dict[str, Any]], Coroutine[Any, Any, None]]
@@ -864,6 +870,10 @@ class ChannelOrchestrator:
         assigned_by_agent_id: str,
         assigned_to_agent_id: str,
         depends_on: Optional[list[str]] = None,
+        mission_id: str = "",
+        requires_boss_review: bool = False,
+        planned_effort: str = "",
+        deliverable_type: str = "code",
     ) -> dict[str, Any]:
         task_id = f"task-{uuid.uuid4().hex[:8]}"
         validated_deps = self.validate_task_dependencies(channel_id, task_id, depends_on or [])
@@ -874,8 +884,10 @@ class ChannelOrchestrator:
                 INSERT INTO tasks (
                     id, channel_id, title, description,
                     assigned_by_agent_id, assigned_to_agent_id,
-                    status, depends_on_json, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 'todo', ?, ?, ?)
+                    status, depends_on_json, mission_id,
+                    requires_boss_review, planned_effort, deliverable_type,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'todo', ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     task_id,
@@ -885,6 +897,10 @@ class ChannelOrchestrator:
                     assigned_by_agent_id,
                     assigned_to_agent_id,
                     json.dumps(validated_deps, ensure_ascii=False),
+                    mission_id or "",
+                    int(bool(requires_boss_review)),
+                    planned_effort or "",
+                    deliverable_type or "code",
                     now,
                     now,
                 ),

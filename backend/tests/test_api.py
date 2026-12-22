@@ -2474,6 +2474,352 @@ def test_phase1_code_review_regressions(client: TestClient, tmp_path: Path):
     assert "+x = 2" in mcp_payload["git_diff"]
 
 
+def test_phase2_chief_of_staff_full_lifecycle(client: TestClient, tmp_path: Path):
+    import json as _json
+    from app.services.runners import set_mock_runner
+    from app.services.runners.base import AgentRunner, RunnerRequest, RunnerResult
+
+    for aid in ("pm", "architect", "coder", "qa"):
+        client.patch(f"/api/agents/{aid}", json={"engine": "mock"})
+
+    state = {"t1_runs": 0, "t1_reviews": 0, "t1_prompts": [], "efforts_seen": []}
+
+    class ChiefLifecycleRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            # 1. Chief planning call
+            if "需要把老板目标拆解" in req.prompt or "需要将老板目标拆解" in req.prompt:
+                plan = {
+                    "summary": "两阶段落地：先由 Coder 写核心服务，再由 QA 补测试并由老板验收。",
+                    "tasks": [
+                        {
+                            "key": "t1",
+                            "title": "实现核心服务",
+                            "description": "创建 core.py 并返回状态",
+                            "assigned_to": "coder",
+                            "depends_on_keys": [],
+                            "effort": "xhigh",  # should be clamped by ceiling='medium'
+                            "requires_boss_review": False,
+                            "deliverable_type": "code",
+                        },
+                        {
+                            "key": "t2",
+                            "title": "补充验收文档与测试",
+                            "description": "输出验收用例并等待老板终审",
+                            "assigned_to": "qa",
+                            "depends_on_keys": ["t1"],
+                            "effort": "low",
+                            "requires_boss_review": True,
+                            "deliverable_type": "both",
+                        },
+                    ],
+                }
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps(plan, ensure_ascii=False),
+                    engine="mock",
+                    input_tokens=600,
+                    output_tokens=150,
+                )
+
+            # 2. Chief autonomous review call for t1
+            if "严格审查子任务交付成果" in req.prompt:
+                state["t1_reviews"] += 1
+                if state["t1_reviews"] == 1:
+                    verdict = {
+                        "verdict": "reject",
+                        "summary": "缺少空值保护，请补齐后重测",
+                        "comments": [
+                            {"file": "core.py", "line": 2, "side": "new", "comment": "Guard against None"}
+                        ],
+                        "next_effort": "high",
+                    }
+                else:
+                    verdict = {
+                        "verdict": "approve",
+                        "summary": "空值保护已补齐，代码清晰通过。",
+                        "comments": [],
+                    }
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps(verdict, ensure_ascii=False),
+                    engine="mock",
+                    input_tokens=500,
+                    output_tokens=90,
+                )
+
+            # 3. Worker task execution
+            state["efforts_seen"].append(req.reasoning_effort)
+            if "标题: 实现核心服务" in req.prompt:
+                state["t1_runs"] += 1
+                state["t1_prompts"].append(req.prompt)
+                if req.workdir:
+                    (Path(req.workdir) / "core.py").write_text(
+                        f"def run(v):\n    return v or 'ok-{state['t1_runs']}'\n",
+                        encoding="utf-8",
+                    )
+                return RunnerResult(
+                    ok=True,
+                    output=f"core.py updated (attempt {state['t1_runs']})",
+                    engine="mock",
+                    input_tokens=800,
+                    output_tokens=100,
+                )
+
+            if req.workdir:
+                (Path(req.workdir) / "TEST_REPORT.md").write_text("# QA Passed\n", encoding="utf-8")
+            return RunnerResult(
+                ok=True,
+                output="QA verification report written.",
+                engine="mock",
+                input_tokens=700,
+                output_tokens=80,
+            )
+
+    set_mock_runner(ChiefLifecycleRunner())
+
+    # Launch mission with one-click new channel spin-up, balanced autonomy, ceiling='medium'
+    ws_dir = tmp_path / "chief_ws"
+    r_create = client.post(
+        "/api/missions?sync=true",
+        json={
+            "title": "总控端到端演练",
+            "goal": "实现核心服务并输出验收报告",
+            "chief_agent_id": "pm",
+            "create_new_channel": True,
+            "new_channel_name": "总控自动拉群",
+            "member_agent_ids": ["pm", "coder", "qa"],
+            "workspace_path": str(ws_dir),
+            "autonomy_level": "balanced",
+            "effort_policy": "auto",
+            "effort_ceiling": "medium",
+            "max_reject_per_task": 2,
+            "token_budget": 200000,
+            "auto_start": True,
+        },
+    )
+    assert r_create.status_code == 200
+    m = r_create.json()
+    assert m["status"] == "waiting_boss"
+    assert m["tasks_total"] == 2
+    assert m["tasks_done"] == 1  # t1 auto-reviewed, rejected once, fixed, then approved!
+    assert state["t1_runs"] == 2
+    assert "Guard against None" in state["t1_prompts"][1]
+    assert all(e in ("low", "medium") for e in state["efforts_seen"])  # ceiling='medium' strictly enforced!
+    assert m["tokens_used"] > 0
+
+    # Pending non-blocking checkpoint for t2 (requires_boss_review=True)
+    pending_cps = [c for c in m["checkpoints"] if c["status"] == "pending"]
+    assert len(pending_cps) == 1
+    cp_t2 = pending_cps[0]
+    assert cp_t2["kind"] == "task_checkpoint"
+    assert cp_t2["blocking"] is False
+
+    # Boss resolves t2 checkpoint AND checks `remember_preference=True`
+    r_res1 = client.post(
+        f"/api/missions/{m['id']}/checkpoints/{cp_t2['id']}/resolve?sync=true",
+        json={
+            "selected_option_id": "approve",
+            "boss_note": "报告格式简洁清晰，以后都保持这个模板",
+            "remember_preference": True,
+        },
+    )
+    assert r_res1.status_code == 200
+    m2 = r_res1.json()
+    # Balanced mode raises final_delivery checkpoint before merging branches, with digest ready
+    assert m2["status"] == "waiting_boss"
+    assert m2["tasks_done"] == 2
+    assert "1 分钟高管简报" in m2["digest_md"]
+    assert (ws_dir / ".hub" / f"MISSION-{m['id']}-DIGEST.md").is_file()
+
+    # Verify Boss preference was persisted to user_memories!
+    mems = client.get("/api/memories").json()
+    assert any("报告格式简洁清晰" in item["content"] for item in mems)
+
+    # Boss resolves final_delivery -> completed
+    cp_final = next(c for c in m2["checkpoints"] if c["status"] == "pending" and c["kind"] == "final_delivery")
+    r_res2 = client.post(
+        f"/api/missions/{m['id']}/checkpoints/{cp_final['id']}/resolve?sync=true",
+        json={"selected_option_id": "complete_no_merge", "boss_note": "先保留分支"},
+    )
+    assert r_res2.status_code == 200
+    assert r_res2.json()["status"] == "completed"
+
+
+def test_phase2_chief_auto_handoff_pivot_strict_and_breakers(client: TestClient, tmp_path: Path):
+    import json as _json
+    from app.database import db_session
+    from app.services.runners import set_mock_runner
+    from app.services.runners.base import AgentRunner, RunnerRequest, RunnerResult
+
+    for aid in ("pm", "coder", "qa"):
+        client.patch(f"/api/agents/{aid}", json={"engine": "mock"})
+
+    ws_dir = tmp_path / "handoff_ws"
+    ch = client.post(
+        "/api/channels",
+        json={
+            "name": "换将与熔断测试群",
+            "workspace_path": str(ws_dir),
+            "member_agent_ids": ["pm", "coder", "qa"],
+        },
+    ).json()
+
+    owners_executed: list[str] = []
+
+    class HandoffAndPivotRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            if "需要将老板目标拆解" in req.prompt:
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps(
+                        {
+                            "summary": "单任务测试换将机制",
+                            "tasks": [
+                                {
+                                    "key": "t1",
+                                    "title": "攻克疑难模块",
+                                    "description": "修复边界 Bug",
+                                    "assigned_to": "coder",
+                                    "depends_on_keys": [],
+                                    "effort": "low",
+                                    "requires_boss_review": False,
+                                }
+                            ],
+                        },
+                        ensure_ascii=False,
+                    ),
+                    engine="mock",
+                    input_tokens=300,
+                    output_tokens=80,
+                )
+            if "老板中途补充/变更指令" in req.prompt:
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps(
+                        {
+                            "action": "append_task",
+                            "rationale": "不影响已完成模块，追加导出能力子任务",
+                            "new_tasks": [
+                                {
+                                    "title": "新增 CSV 导出",
+                                    "description": "实现 CSV 导出接口",
+                                    "assigned_to": "coder",
+                                    "effort": "low",
+                                }
+                            ],
+                        },
+                        ensure_ascii=False,
+                    ),
+                    engine="mock",
+                    input_tokens=250,
+                    output_tokens=60,
+                )
+            if "严格审查子任务交付成果" in req.prompt:
+                # Reject while assigned to coder; approve once handed off to qa!
+                if owners_executed and owners_executed[-1] == "qa":
+                    return RunnerResult(
+                        ok=True,
+                        output=_json.dumps({"verdict": "approve", "summary": "换将后修复通过"}),
+                        engine="mock",
+                        input_tokens=200,
+                        output_tokens=40,
+                    )
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps({"verdict": "reject", "summary": "仍有边界异常"}),
+                    engine="mock",
+                    input_tokens=200,
+                    output_tokens=40,
+                )
+
+            # Worker execution: detect who is running from system_prompt
+            if "QA" in req.system_prompt or "验收专家" in req.system_prompt:
+                owners_executed.append("qa")
+            else:
+                owners_executed.append("coder")
+            return RunnerResult(ok=True, output="Attempt finished.", engine="mock", input_tokens=400, output_tokens=50)
+
+    set_mock_runner(HandoffAndPivotRunner())
+
+    # 1. Autonomous mission with max_reject_per_task=1 + auto_handoff=True -> coder fails twice -> auto-handoff to qa -> completes!
+    r_auto = client.post(
+        "/api/missions?sync=true",
+        json={
+            "title": "自动换将演练",
+            "goal": "攻克疑难边界问题",
+            "chief_agent_id": "pm",
+            "channel_id": ch["id"],
+            "autonomy_level": "autonomous",
+            "effort_policy": "manual",
+            "manual_effort": "low",
+            "max_reject_per_task": 1,
+            "auto_handoff": True,
+            "token_budget": 100000,
+            "auto_start": True,
+        },
+    )
+    assert r_auto.status_code == 200
+    m_auto = r_auto.json()
+    assert m_auto["status"] == "completed"
+    assert owners_executed == ["coder", "coder", "qa"]
+    assert any(ev["event_type"] == "task_handoff" for ev in m_auto["events"])
+    assert m_auto["tasks"][0]["assigned_to_agent_id"] == "qa"
+    assert m_auto["tasks"][0]["handoff_count"] == 1
+
+    # 2. Mid-flight Pivot appends new task without disturbing completed task
+    r_piv = client.post(
+        f"/api/missions/{m_auto['id']}/pivot?sync=false",
+        json={"instruction": "再补一个 CSV 导出功能", "auto_resume": False},
+    )
+    assert r_piv.status_code == 200
+    m_piv = r_piv.json()
+    assert m_piv["tasks_total"] == 2
+    assert any("CSV 导出" in t["title"] for t in m_piv["tasks"])
+    assert any(ev["event_type"] == "pivot_applied" for ev in m_piv["events"])
+
+    # 3. Token budget circuit breaker triggers cleanly & increase_budget unblocks
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE missions SET token_budget = 5000, tokens_used = 8000, status = 'paused' WHERE id = ?",
+            (m_auto["id"],),
+        )
+    r_brk = client.post(f"/api/missions/{m_auto['id']}/resume?sync=true")
+    assert r_brk.status_code == 200
+    m_brk = r_brk.json()
+    assert m_brk["status"] == "waiting_boss"
+    cp_brk = next(c for c in m_brk["checkpoints"] if c["status"] == "pending" and c["kind"] == "circuit_breaker")
+    r_unbrk = client.post(
+        f"/api/missions/{m_auto['id']}/checkpoints/{cp_brk['id']}/resolve?sync=false",
+        json={"selected_option_id": "increase_budget"},
+    )
+    assert r_unbrk.status_code == 200
+    assert r_unbrk.json()["token_budget"] >= 108000
+
+    # 4. Strict autonomy pauses immediately at plan_approval BEFORE running any worker
+    prev_exec_len = len(owners_executed)
+    r_strict = client.post(
+        "/api/missions?sync=true",
+        json={
+            "title": "严格步步审批演练",
+            "goal": "先出方案给老板看",
+            "chief_agent_id": "pm",
+            "channel_id": ch["id"],
+            "autonomy_level": "strict",
+            "auto_start": True,
+        },
+    )
+    assert r_strict.status_code == 200
+    m_strict = r_strict.json()
+    assert m_strict["status"] == "waiting_boss"
+    assert len(owners_executed) == prev_exec_len  # zero worker executions before plan sign-off!
+    assert any(c["kind"] == "plan_approval" and c["status"] == "pending" for c in m_strict["checkpoints"])
+
+
+
 
 
 

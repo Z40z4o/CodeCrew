@@ -5,6 +5,23 @@ export type SandboxModeType = "local_worktree" | "docker_sandbox" | "remote_sand
 export type TaskStatusType = "todo" | "running" | "in_review" | "done" | "blocked";
 export type MemoryCategory = "style" | "workflow" | "tech" | "taboo" | "general";
 export type IntegrationProvider = "feishu" | "slack" | "discord";
+export type AutonomyLevelType = "strict" | "balanced" | "autonomous";
+export type EffortPolicyType = "auto" | "manual";
+export type MissionStatusType =
+  | "planning"
+  | "running"
+  | "waiting_boss"
+  | "paused"
+  | "completed"
+  | "failed"
+  | "stopped";
+export type CheckpointKindType =
+  | "plan_approval"
+  | "task_checkpoint"
+  | "decision"
+  | "circuit_breaker"
+  | "final_delivery";
+export type CheckpointStatusType = "pending" | "resolved" | "dismissed";
 
 export interface Agent {
   id: string;
@@ -133,6 +150,12 @@ export interface TaskItem {
   handoff?: HandoffPacket;
   depends_on?: string[];
   review_comments?: DiffCommentItem[];
+  mission_id?: string;
+  requires_boss_review?: boolean;
+  planned_effort?: string;
+  reject_count?: number;
+  handoff_count?: number;
+  deliverable_type?: string;
   created_at: string;
   updated_at: string;
 }
@@ -244,4 +267,77 @@ export interface McpRegisterResult {
   codex: { installed: boolean; ok: boolean; detail: string };
   claude?: { installed: boolean; ok: boolean; detail: string };
   port_warning?: string;
+}
+
+export interface CheckpointOption {
+  id: string;
+  label: string;
+  description: string;
+  recommended?: boolean;
+}
+
+export interface MissionCheckpoint {
+  id: string;
+  mission_id: string;
+  channel_id: string;
+  task_id: string;
+  kind: CheckpointKindType;
+  title: string;
+  summary: string;
+  options: CheckpointOption[];
+  blocking: boolean;
+  status: CheckpointStatusType;
+  selected_option_id: string;
+  boss_note: string;
+  remember_preference: boolean;
+  created_at: string;
+  resolved_at: string;
+}
+
+export interface MissionEvent {
+  id: number;
+  mission_id: string;
+  channel_id: string;
+  task_id: string;
+  event_type: string;
+  actor: string;
+  title: string;
+  detail: string;
+  meta: Record<string, any>;
+  created_at: string;
+}
+
+export interface MissionSummary {
+  id: string;
+  channel_id: string;
+  title: string;
+  goal: string;
+  chief_agent_id: string;
+  chief_model_override: string;
+  chief_effort_override: string;
+  autonomy_level: AutonomyLevelType;
+  effort_policy: EffortPolicyType;
+  effort_ceiling: EffortType;
+  manual_effort: EffortType;
+  max_reject_per_task: number;
+  auto_handoff: boolean;
+  token_budget: number;
+  tokens_used: number;
+  cycles_done: number;
+  max_cycles: number;
+  status: MissionStatusType;
+  plan_summary: string;
+  digest_md: string;
+  last_error: string;
+  created_at: string;
+  updated_at: string;
+  pending_checkpoints: number;
+  tasks_total: number;
+  tasks_done: number;
+}
+
+export interface MissionDetail extends MissionSummary {
+  tasks: TaskItem[];
+  checkpoints: MissionCheckpoint[];
+  events: MissionEvent[];
 }

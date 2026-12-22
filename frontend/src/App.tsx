@@ -4,6 +4,7 @@ import { AppRail, type AppView } from "./components/AppRail";
 import { ArtifactsSandboxView } from "./components/ArtifactsSandboxView";
 import { ChannelList } from "./components/ChannelList";
 import { ChatWorkspace } from "./components/ChatWorkspace";
+import { ChiefOfStaffView } from "./components/ChiefOfStaffView";
 import { MemoryView } from "./components/MemoryView";
 import { NewAgentModal, NewGroupModal } from "./components/Modals";
 import { SettingsUsageView } from "./components/SettingsUsageView";
@@ -16,6 +17,7 @@ import type {
   IntegrationItem,
   MemoryItem,
   Message,
+  MissionSummary,
   OrchestratorConfig,
   SessionItem,
   StreamingPreview,
@@ -35,6 +37,8 @@ export default function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [missions, setMissions] = useState<MissionSummary[]>([]);
+  const [missionVersion, setMissionVersion] = useState(0);
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
@@ -66,13 +70,14 @@ export default function App() {
 
   const loadGlobals = useCallback(async () => {
     api.getHealth().then(setHealth).catch(() => {});
-    const [chs, ags, mems, ints, usg, orc] = await Promise.all([
+    const [chs, ags, mems, ints, usg, orc, msns] = await Promise.all([
       api.listChannels(),
       api.listAgents(),
       api.listMemories(),
       api.listIntegrations(),
       api.getUsage(),
       api.getOrchestratorConfig(),
+      api.listMissions().catch(() => [] as MissionSummary[]),
     ]);
     setChannels(chs);
     setAgents(ags);
@@ -80,6 +85,7 @@ export default function App() {
     setIntegrations(ints);
     setUsage(usg);
     setOrchConfig(orc);
+    setMissions(msns);
     setActiveChannelId((prev) => prev || chs[0]?.id || "");
   }, []);
 
@@ -242,6 +248,14 @@ export default function App() {
             }));
           } else if (data.type === "memory_updated") {
             api.listMemories().then(setMemories).catch(() => {});
+          } else if ((data.type === "mission_created" || data.type === "mission_updated") && data.mission) {
+            setMissions((prev) => {
+              const exists = prev.some((m) => m.id === data.mission.id);
+              return exists
+                ? prev.map((m) => (m.id === data.mission.id ? data.mission : m))
+                : [data.mission, ...prev];
+            });
+            setMissionVersion((v) => v + 1);
           } else if (data.type === "session_updated" && evCid === curCid && curCid) {
             api.listSessions(curCid).then(setSessions).catch(() => {});
           }
@@ -272,6 +286,10 @@ export default function App() {
   const pendingTasksCount = tasks.filter(
     (t) => t.status === "todo" || t.status === "in_review" || t.status === "running"
   ).length;
+  const pendingCheckpointsCount = missions.reduce(
+    (sum, m) => sum + (m.pending_checkpoints || 0),
+    0
+  );
 
   const refreshAll = async () => {
     await loadGlobals();
@@ -344,6 +362,7 @@ export default function App() {
         activeView={activeView}
         setActiveView={setActiveView}
         pendingTasksCount={pendingTasksCount}
+        pendingCheckpointsCount={pendingCheckpointsCount}
       />
 
       {(activeView === "messages" || activeView === "tasks" || activeView === "artifacts") && (
@@ -429,6 +448,28 @@ export default function App() {
           setSelectedTaskId={setSelectedTaskId}
           onRefreshAll={refreshAll}
           onBackToChat={() => setActiveView("messages")}
+        />
+      )}
+
+      {activeView === "chief" && (
+        <ChiefOfStaffView
+          channels={channels}
+          activeChannel={activeChannel}
+          agents={agents}
+          missions={missions}
+          missionVersion={missionVersion}
+          onRefreshAll={refreshAll}
+          onOpenChannelChat={(cid) => {
+            setActiveChannelId(cid);
+            setActiveView("messages");
+          }}
+          onOpenTaskDetail={(tid, cid) => {
+            if (cid && cid !== activeChannelId) {
+              setActiveChannelId(cid);
+            }
+            setSelectedTaskId(tid);
+            setActiveView("tasks");
+          }}
         />
       )}
 

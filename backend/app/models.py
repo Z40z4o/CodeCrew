@@ -11,6 +11,12 @@ SandboxModeType = Literal["local_worktree", "docker_sandbox", "remote_sandbox"]
 TaskStatusType = Literal["todo", "running", "in_review", "done", "blocked"]
 MemoryCategory = Literal["style", "workflow", "tech", "taboo", "general"]
 IntegrationProvider = Literal["feishu", "slack", "discord"]
+AutonomyLevelType = Literal["strict", "balanced", "autonomous"]
+EffortPolicyType = Literal["auto", "manual"]
+MissionStatusType = Literal["planning", "running", "waiting_boss", "paused", "completed", "failed", "stopped"]
+CheckpointKindType = Literal["plan_approval", "task_checkpoint", "decision", "circuit_breaker", "final_delivery"]
+CheckpointStatusType = Literal["pending", "resolved", "dismissed"]
+DeliverableType = Literal["code", "doc", "both"]
 
 
 class AgentBase(BaseModel):
@@ -232,6 +238,12 @@ class TaskOut(BaseModel):
     handoff: dict = Field(default_factory=dict)
     depends_on: list[str] = Field(default_factory=list)
     review_comments: list[dict] = Field(default_factory=list)
+    mission_id: str = ""
+    requires_boss_review: bool = False
+    planned_effort: str = ""
+    reject_count: int = 0
+    handoff_count: int = 0
+    deliverable_type: str = "code"
     created_at: str
     updated_at: str
 
@@ -340,3 +352,124 @@ class OrchestratorConfig(BaseModel):
     engine: EngineType = "antigravity"
     model: str = "gemini-pro-orchestrator-neon"
     reasoning_effort: EffortType = "low"
+
+
+# ---- Phase 2: Chief of Staff (Autonomous Mission Supervision) ----
+
+class CheckpointOption(BaseModel):
+    id: str = Field(..., min_length=1, max_length=60)
+    label: str = Field(..., min_length=1, max_length=120)
+    description: str = ""
+    recommended: bool = False
+
+
+class MissionCreateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    goal: str = Field(..., min_length=1, max_length=6000)
+    chief_agent_id: str = Field(..., min_length=1)
+    chief_model_override: str = ""
+    chief_effort_override: Optional[EffortType] = None
+    channel_id: Optional[str] = None
+    create_new_channel: bool = False
+    new_channel_name: str = ""
+    member_agent_ids: list[str] = Field(default_factory=list)
+    workspace_path: str = ""
+    autonomy_level: AutonomyLevelType = "balanced"
+    effort_policy: EffortPolicyType = "auto"
+    effort_ceiling: EffortType = "high"
+    manual_effort: EffortType = "medium"
+    max_reject_per_task: int = Field(default=2, ge=0, le=6)
+    auto_handoff: bool = True
+    token_budget: int = Field(default=150000, ge=5000, le=20000000)
+    max_cycles: int = Field(default=12, ge=1, le=50)
+    auto_start: bool = True
+
+
+class MissionUpdateRequest(BaseModel):
+    autonomy_level: Optional[AutonomyLevelType] = None
+    effort_policy: Optional[EffortPolicyType] = None
+    effort_ceiling: Optional[EffortType] = None
+    manual_effort: Optional[EffortType] = None
+    max_reject_per_task: Optional[int] = Field(default=None, ge=0, le=6)
+    auto_handoff: Optional[bool] = None
+    token_budget: Optional[int] = Field(default=None, ge=5000, le=20000000)
+    chief_model_override: Optional[str] = None
+    chief_effort_override: Optional[str] = None
+
+
+class CheckpointResolveRequest(BaseModel):
+    selected_option_id: str = Field(..., min_length=1, max_length=60)
+    boss_note: str = ""
+    remember_preference: bool = False
+    preference_text: str = ""
+
+
+class MissionPivotRequest(BaseModel):
+    instruction: str = Field(..., min_length=1, max_length=4000)
+    auto_resume: bool = True
+
+
+class MissionCheckpointOut(BaseModel):
+    id: str
+    mission_id: str
+    channel_id: str
+    task_id: str = ""
+    kind: CheckpointKindType
+    title: str
+    summary: str = ""
+    options: list[CheckpointOption] = Field(default_factory=list)
+    blocking: bool = True
+    status: CheckpointStatusType = "pending"
+    selected_option_id: str = ""
+    boss_note: str = ""
+    remember_preference: bool = False
+    created_at: str
+    resolved_at: str = ""
+
+
+class MissionEventOut(BaseModel):
+    id: int
+    mission_id: str
+    channel_id: str
+    task_id: str = ""
+    event_type: str
+    actor: str = "chief"
+    title: str
+    detail: str = ""
+    meta: dict = Field(default_factory=dict)
+    created_at: str
+
+
+class MissionOut(BaseModel):
+    id: str
+    channel_id: str
+    title: str
+    goal: str
+    chief_agent_id: str
+    chief_model_override: str = ""
+    chief_effort_override: str = ""
+    autonomy_level: AutonomyLevelType = "balanced"
+    effort_policy: EffortPolicyType = "auto"
+    effort_ceiling: EffortType = "high"
+    manual_effort: EffortType = "medium"
+    max_reject_per_task: int = 2
+    auto_handoff: bool = True
+    token_budget: int = 150000
+    tokens_used: int = 0
+    cycles_done: int = 0
+    max_cycles: int = 12
+    status: MissionStatusType = "planning"
+    plan_summary: str = ""
+    digest_md: str = ""
+    last_error: str = ""
+    created_at: str
+    updated_at: str
+    pending_checkpoints: int = 0
+    tasks_total: int = 0
+    tasks_done: int = 0
+
+
+class MissionDetailOut(MissionOut):
+    tasks: list[TaskOut] = Field(default_factory=list)
+    checkpoints: list[MissionCheckpointOut] = Field(default_factory=list)
+    events: list[MissionEventOut] = Field(default_factory=list)

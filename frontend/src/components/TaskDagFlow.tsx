@@ -379,6 +379,22 @@ export function TaskDagFlow({
                           {passedGates}/{gates.length}
                         </span>
                       )}
+                      {task.requires_boss_review && task.status !== "done" && (
+                        <span
+                          title={tr("该节点需老板拍板验收", "Requires Boss checkpoint approval")}
+                          className="px-1 rounded bg-[#FFF7E6] border border-[#D97706]/30 text-[#B45309] text-[9px] font-sans font-semibold"
+                        >
+                          {tr("老板审", "Boss")}
+                        </span>
+                      )}
+                      {(task.reject_count || 0) > 0 && (
+                        <span
+                          title={tr(`已打回修改 ${task.reject_count} 次`, `Rejected ${task.reject_count}x`)}
+                          className="px-1 rounded bg-[#FEE2E2] text-[#B91C1C] text-[9px]"
+                        >
+                          ↺{task.reject_count}
+                        </span>
+                      )}
                       {unresolvedNotes > 0 && (
                         <span
                           title={tr(`${unresolvedNotes} 条待修批注`, `${unresolvedNotes} unresolved comments`)}

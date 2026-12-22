@@ -1,7 +1,9 @@
 import type {
   Agent,
+  AutonomyLevelType,
   Channel,
   DiffCommentItem,
+  EffortPolicyType,
   EffortType,
   EngineType,
   IntegrationItem,
@@ -12,6 +14,8 @@ import type {
   MemoryItem,
   MergePreflightResult,
   Message,
+  MissionDetail,
+  MissionSummary,
   OrchestratorConfig,
   SandboxModeType,
   SessionItem,
@@ -392,4 +396,83 @@ export const api = {
     req<{ ok: boolean; stopped: boolean }>(`/api/system/preview/${channelId}/stop`, {
       method: "POST",
     }),
+
+  // Phase 2: Chief of Staff Missions
+  listMissions: (channelId?: string) =>
+    req<MissionSummary[]>(
+      channelId ? `/api/missions?channel_id=${encodeURIComponent(channelId)}` : "/api/missions"
+    ),
+  getMission: (missionId: string) => req<MissionDetail>(`/api/missions/${missionId}`),
+  createMission: (payload: {
+    title: string;
+    goal: string;
+    chief_agent_id: string;
+    chief_model_override?: string;
+    chief_effort_override?: EffortType | null;
+    channel_id?: string | null;
+    create_new_channel?: boolean;
+    new_channel_name?: string;
+    member_agent_ids?: string[];
+    workspace_path?: string;
+    autonomy_level?: AutonomyLevelType;
+    effort_policy?: EffortPolicyType;
+    effort_ceiling?: EffortType;
+    manual_effort?: EffortType;
+    max_reject_per_task?: number;
+    auto_handoff?: boolean;
+    token_budget?: number;
+    max_cycles?: number;
+    auto_start?: boolean;
+  }) =>
+    req<MissionDetail>("/api/missions", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateMission: (
+    missionId: string,
+    payload: {
+      autonomy_level?: AutonomyLevelType;
+      effort_policy?: EffortPolicyType;
+      effort_ceiling?: EffortType;
+      manual_effort?: EffortType;
+      max_reject_per_task?: number;
+      auto_handoff?: boolean;
+      token_budget?: number;
+      chief_model_override?: string;
+      chief_effort_override?: string;
+    }
+  ) =>
+    req<MissionDetail>(`/api/missions/${missionId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  resumeMission: (missionId: string) =>
+    req<MissionDetail>(`/api/missions/${missionId}/resume`, { method: "POST" }),
+  pauseMission: (missionId: string) =>
+    req<MissionDetail>(`/api/missions/${missionId}/pause`, { method: "POST" }),
+  stopMission: (missionId: string) =>
+    req<MissionDetail>(`/api/missions/${missionId}/stop`, { method: "POST" }),
+  resolveCheckpoint: (
+    missionId: string,
+    checkpointId: string,
+    payload: {
+      selected_option_id: string;
+      boss_note?: string;
+      remember_preference?: boolean;
+      preference_text?: string;
+    }
+  ) =>
+    req<MissionDetail>(`/api/missions/${missionId}/checkpoints/${checkpointId}/resolve`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  pivotMission: (missionId: string, instruction: string, auto_resume = true) =>
+    req<MissionDetail>(`/api/missions/${missionId}/pivot`, {
+      method: "POST",
+      body: JSON.stringify({ instruction, auto_resume }),
+    }),
+  refreshMissionDigest: (missionId: string) =>
+    req<MissionDetail>(`/api/missions/${missionId}/digest`, { method: "POST" }),
+  deleteMission: (missionId: string) =>
+    req<{ deleted: string }>(`/api/missions/${missionId}`, { method: "DELETE" }),
 };

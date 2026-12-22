@@ -116,6 +116,12 @@ CREATE TABLE IF NOT EXISTS tasks (
     handoff_json TEXT NOT NULL DEFAULT '{}',
     depends_on_json TEXT NOT NULL DEFAULT '[]',
     review_comments_json TEXT NOT NULL DEFAULT '[]',
+    mission_id TEXT NOT NULL DEFAULT '',
+    requires_boss_review INTEGER NOT NULL DEFAULT 0,
+    planned_effort TEXT NOT NULL DEFAULT '',
+    reject_count INTEGER NOT NULL DEFAULT 0,
+    handoff_count INTEGER NOT NULL DEFAULT 0,
+    deliverable_type TEXT NOT NULL DEFAULT 'code',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE CASCADE
@@ -181,6 +187,66 @@ CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS missions (
+    id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    chief_agent_id TEXT NOT NULL,
+    chief_model_override TEXT NOT NULL DEFAULT '',
+    chief_effort_override TEXT NOT NULL DEFAULT '',
+    autonomy_level TEXT NOT NULL DEFAULT 'balanced',
+    effort_policy TEXT NOT NULL DEFAULT 'auto',
+    effort_ceiling TEXT NOT NULL DEFAULT 'high',
+    manual_effort TEXT NOT NULL DEFAULT 'medium',
+    max_reject_per_task INTEGER NOT NULL DEFAULT 2,
+    auto_handoff INTEGER NOT NULL DEFAULT 1,
+    token_budget INTEGER NOT NULL DEFAULT 150000,
+    tokens_used INTEGER NOT NULL DEFAULT 0,
+    cycles_done INTEGER NOT NULL DEFAULT 0,
+    max_cycles INTEGER NOT NULL DEFAULT 12,
+    status TEXT NOT NULL DEFAULT 'planning',
+    plan_summary TEXT NOT NULL DEFAULT '',
+    digest_md TEXT NOT NULL DEFAULT '',
+    last_error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS mission_checkpoints (
+    id TEXT PRIMARY KEY,
+    mission_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    task_id TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'decision',
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    options_json TEXT NOT NULL DEFAULT '[]',
+    blocking INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'pending',
+    selected_option_id TEXT NOT NULL DEFAULT '',
+    boss_note TEXT NOT NULL DEFAULT '',
+    remember_preference INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY(mission_id) REFERENCES missions(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS mission_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    mission_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    task_id TEXT NOT NULL DEFAULT '',
+    event_type TEXT NOT NULL,
+    actor TEXT NOT NULL DEFAULT 'chief',
+    title TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(mission_id) REFERENCES missions(id) ON DELETE CASCADE
+);
 """
 
 
@@ -245,6 +311,12 @@ def init_db(db_path: Path | None = None) -> None:
         _ensure_column(conn, "tasks", "handoff_json", "TEXT NOT NULL DEFAULT '{}'")
         _ensure_column(conn, "tasks", "depends_on_json", "TEXT NOT NULL DEFAULT '[]'")
         _ensure_column(conn, "tasks", "review_comments_json", "TEXT NOT NULL DEFAULT '[]'")
+        _ensure_column(conn, "tasks", "mission_id", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "tasks", "requires_boss_review", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "tasks", "planned_effort", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "tasks", "reject_count", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "tasks", "handoff_count", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "tasks", "deliverable_type", "TEXT NOT NULL DEFAULT 'code'")
         _ensure_column(conn, "user_memories", "agent_id", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "usage_logs", "cache_read_tokens", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "messages", "cache_read_tokens", "INTEGER NOT NULL DEFAULT 0")
