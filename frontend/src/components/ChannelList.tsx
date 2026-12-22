@@ -12,6 +12,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { api } from "../api";
+import { useI18n } from "../i18n";
 import type { Agent, Channel, Message } from "../types";
 import { AgentAvatar } from "./AgentAvatar";
 
@@ -42,6 +43,7 @@ export function ChannelList({
   onOpenNewAgent,
   onDeleteAgent,
 }: ChannelListProps) {
+  const { tr } = useI18n();
   const [query, setQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [msgHits, setMsgHits] = useState<Message[]>([]);
@@ -85,12 +87,16 @@ export function ChannelList({
       <div className="p-3 border-b border-[#E5E6EB] space-y-2.5">
         <div className="flex items-center justify-between px-0.5">
           <div>
-            <div className="text-[14px] font-semibold text-[#1F2329]">AI 虚拟公司</div>
-            <div className="text-[11px] text-[#8F959E]">多群并行 · 老板直管</div>
+            <div className="text-[14px] font-semibold text-[#1F2329]">
+              {tr("AI 虚拟公司", "AI Company Hub")}
+            </div>
+            <div className="text-[11px] text-[#8F959E]">
+              {tr("多群并行 · 老板直管", "Multi-Agent · Local-First")}
+            </div>
           </div>
           <button
             onClick={onOpenNewGroup}
-            title="新建项目群"
+            title={tr("新建项目群", "New project channel")}
             className="w-7 h-7 rounded-lg bg-white border border-[#DEE0E3] hover:border-[#3370FF] hover:text-[#3370FF] text-[#646A73] flex items-center justify-center transition"
           >
             <Plus className="w-4 h-4" />
@@ -102,7 +108,7 @@ export function ChannelList({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索群聊、成员或聊天内容"
+            placeholder={tr("搜索群聊、成员或聊天内容", "Search channels, agents, or messages")}
             className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-white border border-[#DEE0E3] focus:border-[#3370FF] text-[12.5px] text-[#1F2329] placeholder:text-[#8F959E] outline-none"
           />
         </div>
@@ -112,7 +118,7 @@ export function ChannelList({
         <div>
           <div className="flex items-center justify-between px-2 mb-1">
             <span className="text-[11px] font-medium text-[#8F959E]">
-              项目讨论群 ({activeGroups.length})
+              {tr(`项目讨论群 (${activeGroups.length})`, `Project Channels (${activeGroups.length})`)}
             </span>
           </div>
           <div className="space-y-0.5">
@@ -140,7 +146,7 @@ export function ChannelList({
                       <span className="text-[13px] truncate">{ch.name}</span>
                       {runningChannels[ch.id] && (
                         <span
-                          title="Agents 运行中"
+                          title={tr("Agents 运行中", "Agents running")}
                           className="w-2 h-2 rounded-full bg-[#059669] animate-pulse shrink-0"
                         />
                       )}
@@ -151,7 +157,7 @@ export function ChannelList({
                       )}
                     </div>
                     <div className="text-[11px] text-[#8F959E] truncate">
-                      {ch.member_agent_ids.length} 位成员
+                      {tr(`${ch.member_agent_ids.length} 位成员`, `${ch.member_agent_ids.length} members`)}
                     </div>
                   </div>
                   <div
@@ -160,7 +166,7 @@ export function ChannelList({
                   >
                     <button
                       type="button"
-                      title="归档群聊"
+                      title={tr("归档群聊", "Archive channel")}
                       onClick={() => onArchiveChannel(ch.id, true)}
                       className="p-1 rounded hover:bg-white text-[#8F959E] hover:text-[#3370FF]"
                     >
@@ -168,7 +174,7 @@ export function ChannelList({
                     </button>
                     <button
                       type="button"
-                      title="删除群聊"
+                      title={tr("删除群聊", "Delete channel")}
                       onClick={() => onDeleteChannel(ch.id)}
                       className="p-1 rounded hover:bg-white text-[#8F959E] hover:text-[#F54A45]"
                     >
@@ -192,7 +198,7 @@ export function ChannelList({
                 ) : (
                   <ChevronRight className="w-3.5 h-3.5" />
                 )}
-                <span>已归档项目 ({archivedGroups.length})</span>
+                <span>{tr(`已归档项目 (${archivedGroups.length})`, `Archived (${archivedGroups.length})`)}</span>
               </button>
               {showArchived && (
                 <div className="space-y-0.5 mt-0.5">
@@ -216,7 +222,7 @@ export function ChannelList({
                         >
                           <button
                             type="button"
-                            title="恢复群聊"
+                            title={tr("恢复群聊", "Restore channel")}
                             onClick={() => onArchiveChannel(ch.id, false)}
                             className="p-1 rounded hover:bg-white text-[#8F959E] hover:text-[#059669]"
                           >
@@ -224,7 +230,7 @@ export function ChannelList({
                           </button>
                           <button
                             type="button"
-                            title="彻底删除"
+                            title={tr("彻底删除", "Delete permanently")}
                             onClick={() => onDeleteChannel(ch.id)}
                             className="p-1 rounded hover:bg-white text-[#8F959E] hover:text-[#F54A45]"
                           >
@@ -243,11 +249,11 @@ export function ChannelList({
         <div>
           <div className="flex items-center justify-between px-2 mb-1">
             <span className="text-[11px] font-medium text-[#8F959E]">
-              成员私聊 ({dms.length})
+              {tr(`成员私聊 (${dms.length})`, `Direct Messages (${dms.length})`)}
             </span>
             <button
               onClick={onOpenNewAgent}
-              title="新增员工角色"
+              title={tr("新增员工角色", "New AI agent")}
               className="p-1 rounded hover:bg-[#EBEDF0] text-[#646A73] hover:text-[#3370FF]"
             >
               <UserPlus className="w-3.5 h-3.5" />
@@ -278,7 +284,7 @@ export function ChannelList({
                       <span className="text-[13px] truncate">{ag?.name || ch.name}</span>
                       {runningChannels[ch.id] && (
                         <span
-                          title="思考/回复中"
+                          title={tr("思考/回复中", "Thinking / replying")}
                           className="w-2 h-2 rounded-full bg-[#059669] animate-pulse shrink-0"
                         />
                       )}
@@ -295,7 +301,7 @@ export function ChannelList({
                   {ag && onDeleteAgent ? (
                     <button
                       type="button"
-                      title="删除员工角色"
+                      title={tr("删除员工角色", "Delete agent")}
                       onClick={(e) => {
                         e.stopPropagation();
                         onDeleteAgent(ag.id);
@@ -316,7 +322,7 @@ export function ChannelList({
           <div>
             <div className="flex items-center justify-between px-2 mb-1">
               <span className="text-[11px] font-medium text-[#3370FF]">
-                聊天记录命中 ({msgHits.length})
+                {tr(`聊天记录命中 (${msgHits.length})`, `Message Matches (${msgHits.length})`)}
               </span>
             </div>
             <div className="space-y-1">

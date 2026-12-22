@@ -38,6 +38,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api } from "../api";
+import { useI18n } from "../i18n";
 import { AgentAvatar } from "./AgentAvatar";
 import type {
   Agent,
@@ -111,12 +112,12 @@ const AGY_MODEL_PRESETS = [
   "claude-opus-5-5-high",
 ];
 
-const TASK_STATUS_LABEL: Record<string, { text: string; cls: string }> = {
-  todo: { text: "待执行", cls: "bg-[#F2F3F5] text-[#646A73]" },
-  running: { text: "CLI 执行中", cls: "bg-[#EBF2FF] text-[#3370FF]" },
-  in_review: { text: "待验收", cls: "bg-[#FFF7E6] text-[#D97706]" },
-  done: { text: "已完成", cls: "bg-[#E8F8F0] text-[#059669]" },
-  blocked: { text: "受阻", cls: "bg-[#FEECEB] text-[#F54A45]" },
+const TASK_STATUS_LABEL: Record<string, { zh: string; en: string; cls: string }> = {
+  todo: { zh: "待执行", en: "To Do", cls: "bg-[#F2F3F5] text-[#646A73]" },
+  running: { zh: "CLI 执行中", en: "Running", cls: "bg-[#EBF2FF] text-[#3370FF]" },
+  in_review: { zh: "待验收", en: "In Review", cls: "bg-[#FFF7E6] text-[#D97706]" },
+  done: { zh: "已完成", en: "Done", cls: "bg-[#E8F8F0] text-[#059669]" },
+  blocked: { zh: "受阻", en: "Blocked", cls: "bg-[#FEECEB] text-[#F54A45]" },
 };
 
 export function ChatWorkspace({
@@ -146,6 +147,7 @@ export function ChatWorkspace({
   onOpenArtifacts,
   onRefreshAll,
 }: ChatWorkspaceProps) {
+  const { isEn, tr } = useI18n();
   const [draft, setDraft] = useState("");
   const [overrideAgentId, setOverrideAgentId] = useState("");
   const [overrideModel, setOverrideModel] = useState("");
@@ -313,7 +315,7 @@ export function ChatWorkspace({
   if (!channel) {
     return (
       <div className="flex-1 flex items-center justify-center bg-white text-[#8F959E] text-sm">
-        请选择或创建一个项目群
+        {tr("请选择或创建一个项目群", "Select or create a project channel")}
       </div>
     );
   }
@@ -358,11 +360,16 @@ export function ChatWorkspace({
 
   const handleUploadImageFile = (file: File) => {
     if (!SUPPORTED_INLINE_IMG_TYPES.has(file.type.toLowerCase())) {
-      showTempNote("附图仅支持 PNG / JPG / WebP / GIF 格式");
+      showTempNote(tr("附图仅支持 PNG / JPG / WebP / GIF 格式", "Inline images support PNG / JPG / WebP / GIF only"));
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
-      showTempNote("单张附图不能超过 5MB（可作为工作区文件上传）");
+      showTempNote(
+        tr(
+          "单张附图不能超过 5MB（可作为工作区文件上传）",
+          "Inline image must be ≤5MB (larger files can be uploaded to workspace)"
+        )
+      );
       return;
     }
     const reader = new FileReader();
@@ -373,7 +380,13 @@ export function ChatWorkspace({
         const uploaded = await api.uploadAttachment(channel.id, dataUrl, file.name || "image.png");
         setAttachedImages((prev) => [...prev, uploaded]);
       } catch (err) {
-        showTempNote(`图片上传失败：${err instanceof Error ? err.message : "未知错误"}`, 3500);
+        showTempNote(
+          tr(
+            `图片上传失败：${err instanceof Error ? err.message : "未知错误"}`,
+            `Image upload failed: ${err instanceof Error ? err.message : "Unknown error"}`
+          ),
+          3500
+        );
       }
     };
     reader.readAsDataURL(file);
@@ -385,22 +398,32 @@ export function ChatWorkspace({
       return;
     }
     if (channel.type !== "group") {
-      showTempNote("仅项目群支持上传文件到工作区");
+      showTempNote(tr("仅项目群支持上传文件到工作区", "Workspace file uploads are only available in group channels"));
       return;
     }
     if (file.size > 50 * 1024 * 1024) {
-      showTempNote("单文件不能超过 50MB");
+      showTempNote(tr("单文件不能超过 50MB", "File size must be ≤50MB"));
       return;
     }
-    setUploadingFileNote(`正在上传 ${file.name} 到工作区...`);
+    setUploadingFileNote(tr(`正在上传 ${file.name} 到工作区...`, `Uploading ${file.name} to workspace...`));
     try {
       const res = await api.uploadWorkspaceFile(channel.id, file);
       const fileUri = `file:///${res.abs_path.replace(/\\/g, "/")}`;
       const refText = `[${res.filename}](${fileUri})`;
-      setDraft((prev) => (prev ? `${prev}\n已上传到工作区：${refText}` : `请查看工作区文件：${refText} `));
-      showTempNote(`已存入工作区 ${res.rel_path}`, 2500);
+      setDraft((prev) =>
+        prev
+          ? `${prev}\n${tr("已上传到工作区：", "Uploaded to workspace: ")}${refText}`
+          : `${tr("请查看工作区文件：", "Please inspect workspace file: ")}${refText} `
+      );
+      showTempNote(tr(`已存入工作区 ${res.rel_path}`, `Saved to workspace ${res.rel_path}`), 2500);
     } catch (err) {
-      showTempNote(`上传失败：${err instanceof Error ? err.message : "未知错误"}`, 3500);
+      showTempNote(
+        tr(
+          `上传失败：${err instanceof Error ? err.message : "未知错误"}`,
+          `Upload failed: ${err instanceof Error ? err.message : "Unknown error"}`
+        ),
+        3500
+      );
     }
   };
 
@@ -530,7 +553,7 @@ export function ChatWorkspace({
         loading: false,
         mode: "none",
         url: "",
-        error: err instanceof Error ? err.message : "无法启动本地预览",
+        error: err instanceof Error ? err.message : tr("无法启动本地预览", "Failed to start local preview"),
       });
     }
   };
@@ -562,7 +585,10 @@ export function ChatWorkspace({
     >
       {isDraggingFile && (
         <div className="absolute inset-0 z-40 bg-[#EBF2FF]/85 backdrop-blur-[1px] border-2 border-dashed border-[#3370FF] m-3 rounded-2xl flex items-center justify-center text-[14px] font-medium text-[#3370FF] pointer-events-none">
-          松开鼠标上传：常见图片（≤5MB）作为附图发送，其他文件自动存入项目工作区 uploads/
+          {tr(
+            "松开鼠标上传：常见图片（≤5MB）作为附图发送，其他文件自动存入项目工作区 uploads/",
+            "Drop to upload: images (≤5MB) attach inline; other files save to workspace uploads/"
+          )}
         </div>
       )}
       {/* Feishu Top Bar */}
@@ -587,12 +613,15 @@ export function ChatWorkspace({
                     });
                     await onRefreshAll();
                   }}
-                  title="切换项目任务执行环境：本地目录 / Docker 容器 / 云端工作"
+                  title={tr(
+                    "切换项目任务执行环境：本地目录 / Docker 容器 / 云端工作",
+                    "Switch task execution environment: Local Worktree / Docker / Remote"
+                  )}
                   className="h-6 px-2 rounded-full bg-[#F5F6F7] hover:bg-[#EBEDF0] border border-[#E5E6EB] text-[#646A73] text-[11px] outline-none cursor-pointer"
                 >
-                  <option value="local_worktree">本地工作 · Git Worktree</option>
-                  <option value="docker_sandbox">Docker 容器沙箱</option>
-                  <option value="remote_sandbox">云端工作 · Remote Agent</option>
+                  <option value="local_worktree">{tr("本地工作 · Git Worktree", "Local · Git Worktree")}</option>
+                  <option value="docker_sandbox">{tr("Docker 容器沙箱", "Docker Sandbox")}</option>
+                  <option value="remote_sandbox">{tr("云端工作 · Remote Agent", "Cloud · Remote Agent")}</option>
                 </select>
               )}
             </div>
@@ -601,22 +630,29 @@ export function ChatWorkspace({
                 <button
                   type="button"
                   onClick={() => api.openFolder(channel.id, "workspace")}
-                  title={`Agent 工作目录（点击打开）：${channel.workspace_path}`}
+                  title={tr(
+                    `Agent 工作目录（点击打开）：${channel.workspace_path}`,
+                    `Open agent workspace folder: ${channel.workspace_path}`
+                  )}
                   className="inline-flex items-center gap-1 text-[#646A73] hover:text-[#3370FF] transition truncate max-w-[260px]"
                 >
                   <FolderOpen className="w-3.5 h-3.5 shrink-0 text-[#3370FF]" />
-                  <span>打开工作区</span>
+                  <span>{tr("打开工作区", "Workspace")}</span>
                 </button>
                 <span className="text-[#DEE0E3]">|</span>
                 <button
                   type="button"
                   onClick={onOpenArtifacts}
-                  title={`成果交付（GitHub / Google Drive）：${channel.drive_sync_path || "点击配置"}`}
+                  title={tr(
+                    `成果交付（GitHub / Google Drive）：${channel.drive_sync_path || "点击配置"}`,
+                    `Deliverables (GitHub / Drive): ${channel.drive_sync_path || "Click to configure"}`
+                  )}
                   className="inline-flex items-center gap-1 text-[#646A73] hover:text-[#3370FF] transition"
                 >
                   <PackageCheck className="w-3.5 h-3.5 shrink-0 text-[#059669]" />
                   <span>
-                    成果交付{channel.github_url ? " · GitHub" : ""}
+                    {tr("成果交付", "Artifacts")}
+                    {channel.github_url ? " · GitHub" : ""}
                     {channel.drive_sync_path ? " · Drive" : ""}
                   </span>
                 </button>
@@ -630,21 +666,24 @@ export function ChatWorkspace({
                     setSpecTip(null);
                     setShowSpecModal(true);
                   }}
-                  title="查看并编辑项目活契约 (.hub/SPEC.md)，编码任务自动引用此契约"
+                  title={tr(
+                    "查看并编辑项目活契约 (.hub/SPEC.md)，编码任务自动引用此契约",
+                    "View & edit living project contract (.hub/SPEC.md)"
+                  )}
                   className="inline-flex items-center gap-1 text-[#646A73] hover:text-[#3370FF] transition"
                 >
                   <FileText className="w-3.5 h-3.5 shrink-0 text-[#7c3aed]" />
-                  <span>项目方案 SPEC</span>
+                  <span>{tr("项目方案 SPEC", "Project SPEC")}</span>
                 </button>
                 <span className="text-[#DEE0E3]">|</span>
                 <button
                   type="button"
                   onClick={handleOpenWebPreview}
-                  title="一键启动/打开当前工作区的本地网页或 3D 预览"
+                  title={tr("一键启动/打开当前工作区的本地网页或 3D 预览", "Start / open local web or 3D preview")}
                   className="inline-flex items-center gap-1 text-[#646A73] hover:text-[#3370FF] transition"
                 >
                   <Globe className="w-3.5 h-3.5 shrink-0 text-[#0284c7]" />
-                  <span>本地预览</span>
+                  <span>{tr("本地预览", "Live Preview")}</span>
                 </button>
               </div>
             ) : (
@@ -659,7 +698,10 @@ export function ChatWorkspace({
               <button
                 type="button"
                 onClick={() => setShowSessionPopover((v) => !v)}
-                title="查看各角色长会话上下文体积，支持单角色重置或全部重置"
+                title={tr(
+                  "查看各角色长会话上下文体积，支持单角色重置或全部重置",
+                  "Inspect persistent CLI sessions & reset individually or all"
+                )}
                 className={`h-8 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 transition ${
                   showSessionPopover
                     ? "bg-[#059669] text-white"
@@ -667,7 +709,7 @@ export function ChatWorkspace({
                 }`}
               >
                 <RefreshCw className="w-3 h-3" />
-                长会话 ({sessions.length})
+                {tr(`长会话 (${sessions.length})`, `Sessions (${sessions.length})`)}
               </button>
               {showSessionPopover && (
                 <>
@@ -677,7 +719,9 @@ export function ChatWorkspace({
                   />
                   <div className="absolute right-0 top-full mt-1.5 w-80 bg-white border border-[#E5E6EB] rounded-xl shadow-xl p-3 z-40 space-y-2 text-[12px]">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-[#1F2329]">长会话管理（保留记忆与 SPEC）</span>
+                    <span className="font-semibold text-[#1F2329]">
+                      {tr("长会话管理（保留记忆与 SPEC）", "Active CLI Sessions (Keeps Memory & SPEC)")}
+                    </span>
                     <button
                       type="button"
                       onClick={() => setShowSessionPopover(false)}
@@ -707,10 +751,16 @@ export function ChatWorkspace({
                             <div className={`text-[11px] ${heavy ? "text-[#D97706] font-medium" : "text-[#646A73]"}`}>
                               {s.engine} ·{" "}
                               {turnIn > 0
-                                ? `上下文 ~${formatTok(turnIn)} tok${heavy ? "（建议轻装重置）" : ""}`
+                                ? tr(
+                                    `上下文 ~${formatTok(turnIn)} tok${heavy ? "（建议轻装重置）" : ""}`,
+                                    `Ctx ~${formatTok(turnIn)} tok${heavy ? " (reset advised)" : ""}`
+                                  )
                                 : cumIn > 0
-                                ? `累计 ~${formatTok(cumIn)} tok${heavy ? "（建议轻装重置）" : ""}`
-                                : "已连接长会话"}
+                                ? tr(
+                                    `累计 ~${formatTok(cumIn)} tok${heavy ? "（建议轻装重置）" : ""}`,
+                                    `Total ~${formatTok(cumIn)} tok${heavy ? " (reset advised)" : ""}`
+                                  )
+                                : tr("已连接长会话", "Session active")}
                             </div>
                           </div>
                           <button
@@ -721,7 +771,7 @@ export function ChatWorkspace({
                             }}
                             className="px-2 py-1 rounded-md bg-white border border-[#DEE0E3] hover:border-[#F54A45] hover:text-[#F54A45] text-[#646A73] text-[11px] shrink-0"
                           >
-                            重置
+                            {tr("重置", "Reset")}
                           </button>
                         </div>
                       );
@@ -731,14 +781,22 @@ export function ChatWorkspace({
                     <button
                       type="button"
                       onClick={async () => {
-                        if (!window.confirm(`确定重置当前频道的全部 ${sessions.length} 条长会话吗？`)) return;
+                        if (
+                          !window.confirm(
+                            tr(
+                              `确定重置当前频道的全部 ${sessions.length} 条长会话吗？`,
+                              `Reset all ${sessions.length} active sessions in this channel?`
+                            )
+                          )
+                        )
+                          return;
                         await api.resetSessions(channel.id);
                         setShowSessionPopover(false);
                         await onRefreshAll();
                       }}
                       className="px-2.5 py-1 rounded-md bg-[#FEECEB] hover:bg-[#FDD8D6] text-[#F54A45] text-[11.5px] font-medium"
                     >
-                      全部重置
+                      {tr("全部重置", "Reset All")}
                     </button>
                   </div>
                 </div>
@@ -756,7 +814,11 @@ export function ChatWorkspace({
                 setShowMemberModal(true);
               }}
               disabled={channel.type !== "group"}
-              title={channel.type === "group" ? "点击管理群成员（拉 Bot 进群 / 移出）" : undefined}
+              title={
+                channel.type === "group"
+                  ? tr("点击管理群成员（拉 Bot 进群 / 移出）", "Manage channel agents (invite / remove)")
+                  : undefined
+              }
               className={`hidden md:flex -space-x-1.5 ${
                 channel.type === "group" ? "cursor-pointer hover:opacity-85" : "cursor-default"
               }`}
@@ -778,10 +840,10 @@ export function ChatWorkspace({
                   setDraftMemberIds(channel.member_agent_ids);
                   setShowMemberModal(true);
                 }}
-                title="中途拉 Bot 进群或调整群成员"
+                title={tr("中途拉 Bot 进群或调整群成员", "Invite or remove agents in this channel")}
                 className="h-7 px-2 rounded-lg bg-[#EBF2FF] hover:bg-[#DCE7FF] text-[#3370FF] text-[11.5px] font-medium inline-flex items-center gap-1 transition"
               >
-                <UserPlus className="w-3.5 h-3.5" /> 拉人
+                <UserPlus className="w-3.5 h-3.5" /> {tr("拉人", "Invite")}
               </button>
             )}
             {dmAgent && (() => {
@@ -810,12 +872,12 @@ export function ChatWorkspace({
                       reasoning_effort: nextTier,
                     });
                   }}
-                  title="随时切换当前 Bot 思考强度"
+                  title={tr("随时切换当前 Bot 思考强度", "Switch agent reasoning effort")}
                   className="h-7 px-2 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] hover:border-[#3370FF] text-[11.5px] text-[#1F2329] font-medium outline-none"
                 >
                   {dmOptions.map((lvl) => (
                     <option key={lvl} value={lvl}>
-                      强度: {lvl}
+                      {tr(`强度: ${lvl}`, `Effort: ${lvl}`)}
                     </option>
                   ))}
                 </select>
@@ -824,14 +886,14 @@ export function ChatWorkspace({
             <button
               type="button"
               onClick={() => setShowEffortPanel((v) => !v)}
-              title="随时调整当前频道内各 Bot 的模型与思考强度"
+              title={tr("随时调整当前频道内各 Bot 的模型与思考强度", "Tune models & reasoning effort for channel agents")}
               className={`h-7 px-2 rounded-lg border text-[11.5px] font-medium inline-flex items-center gap-1 transition ${
                 showEffortPanel
                   ? "bg-[#3370FF] border-[#3370FF] text-white"
                   : "bg-white border-[#DEE0E3] hover:border-[#3370FF] text-[#1F2329]"
               }`}
             >
-              <Gauge className="w-3.5 h-3.5" /> {channel.type === "dm" ? "切换模型" : "调强度"}
+              <Gauge className="w-3.5 h-3.5" /> {channel.type === "dm" ? tr("切换模型", "Model") : tr("调强度", "Models")}
             </button>
           </div>
 
@@ -840,7 +902,7 @@ export function ChatWorkspace({
               onClick={onStop}
               className="h-8 px-3 rounded-lg bg-[#FEECEB] hover:bg-[#FDD8D6] text-[#F54A45] text-[12px] font-medium inline-flex items-center gap-1.5"
             >
-              <Square className="w-3 h-3 fill-current" /> 停止
+              <Square className="w-3 h-3 fill-current" /> {tr("停止", "Stop")}
             </button>
           )}
 
@@ -852,7 +914,7 @@ export function ChatWorkspace({
                 ? "bg-[#EBF2FF] border-[#3370FF]/40 text-[#3370FF]"
                 : "bg-white border-[#E5E6EB] text-[#646A73] hover:bg-[#F5F6F7]"
             }`}
-            title="搜索本群聊天记录 / 查看置顶消息"
+            title={tr("搜索本群聊天记录 / 查看置顶消息", "Search messages / filter pinned")}
           >
             <Search className="w-4 h-4" />
           </button>
@@ -864,7 +926,7 @@ export function ChatWorkspace({
                 ? "bg-[#EBF2FF] border-[#3370FF]/40 text-[#3370FF]"
                 : "bg-white border-[#E5E6EB] text-[#646A73] hover:bg-[#F5F6F7]"
             }`}
-            title="频道设置、归档与清理"
+            title={tr("频道设置、归档与清理", "Channel settings, archive & clear")}
           >
             <SlidersHorizontal className="w-4 h-4" />
           </button>
@@ -877,7 +939,7 @@ export function ChatWorkspace({
           <div className="flex items-center justify-between">
             <span className="font-semibold text-[#1F2329] flex items-center gap-1.5">
               <Gauge className="w-3.5 h-3.5 text-[#3370FF]" />
-              Bot 模型与思考强度快捷调节（即时保存，无需重启会话）
+              {tr("Bot 模型与思考强度快捷调节（即时保存，无需重启会话）", "Quick Model & Effort Controls (Instant save, preserves sessions)")}
             </span>
             <button
               type="button"
@@ -913,7 +975,7 @@ export function ChatWorkspace({
                     <span className="font-medium text-[#1F2329] truncate max-w-[110px]">
                       {a.name}
                     </span>
-                    {isBusy && <span className="text-[10.5px] text-[#3370FF]">保存中...</span>}
+                    {isBusy && <span className="text-[10.5px] text-[#3370FF]">{tr("保存中...", "Saving...")}</span>}
                   </div>
                   <select
                     value={a.engine}
@@ -954,7 +1016,7 @@ export function ChatWorkspace({
                   />
                   {embedded && siblings.length === 0 ? (
                     <span className="h-7 px-2 rounded-md bg-[#F2F3F5] border border-[#DEE0E3] text-[11px] text-[#8F959E] inline-flex items-center">
-                      自带({embedded})
+                      {tr(`自带(${embedded})`, `Built-in(${embedded})`)}
                     </span>
                   ) : (
                     <select
@@ -995,7 +1057,7 @@ export function ChatWorkspace({
             <input
               value={chatSearchQuery}
               onChange={(e) => setChatSearchQuery(e.target.value)}
-              placeholder="在当前频道消息中搜索关键词..."
+              placeholder={tr("在当前频道消息中搜索关键词...", "Search keywords in this channel...")}
               className="w-full h-7 pl-8 pr-2.5 rounded-lg bg-white border border-[#DEE0E3] focus:border-[#3370FF] text-[12px] outline-none"
             />
           </div>
@@ -1008,7 +1070,11 @@ export function ChatWorkspace({
                 : "bg-white border-[#DEE0E3] text-[#646A73] hover:border-[#3370FF]"
             }`}
           >
-            <Pin className="w-3 h-3" /> 仅看置顶 ({messages.filter((m) => m.is_pinned).length})
+            <Pin className="w-3 h-3" />{" "}
+            {tr(
+              `仅看置顶 (${messages.filter((m) => m.is_pinned).length})`,
+              `Pinned Only (${messages.filter((m) => m.is_pinned).length})`
+            )}
           </button>
           {(chatSearchQuery || showPinnedOnly) && (
             <button
@@ -1019,7 +1085,7 @@ export function ChatWorkspace({
               }}
               className="text-[#8F959E] hover:text-[#1F2329]"
             >
-              清除筛选
+              {tr("清除筛选", "Clear")}
             </button>
           )}
           <button
@@ -1045,13 +1111,13 @@ export function ChatWorkspace({
                 <input
                   value={editName}
                   onChange={(e) => setEditName(e.target.value)}
-                  placeholder="群名称"
+                  placeholder={tr("群名称", "Channel name")}
                   className="h-7 px-2.5 rounded-md bg-white border border-[#DEE0E3] text-[#1F2329] font-medium w-44 outline-none focus:border-[#3370FF]"
                 />
                 <input
                   value={editDesc}
                   onChange={(e) => setEditDesc(e.target.value)}
-                  placeholder="项目说明"
+                  placeholder={tr("项目说明", "Description")}
                   className="h-7 px-2.5 rounded-md bg-white border border-[#DEE0E3] text-[#1F2329] flex-1 min-w-[180px] outline-none focus:border-[#3370FF]"
                 />
                 <button
@@ -1066,19 +1132,19 @@ export function ChatWorkspace({
                   }}
                   className="h-7 px-2.5 rounded-md bg-[#3370FF] hover:bg-[#245BDB] text-white inline-flex items-center gap-1"
                 >
-                  <Save className="w-3 h-3" /> 保存群信息
+                  <Save className="w-3 h-3" /> {tr("保存群信息", "Save")}
                 </button>
               </div>
             ) : (
               <div>
-                <span className="font-medium text-[#1F2329]">频道说明：</span>
-                {channel.description || "无"}
+                <span className="font-medium text-[#1F2329]">{tr("频道说明：", "Description: ")}</span>
+                {channel.description || tr("无", "None")}
               </div>
             )}
             <div className="flex items-center gap-2">
               {channel.type === "group" && (
                 <label className="flex items-center gap-2 text-[12px] text-[#646A73]">
-                  <span>互相讨论最多轮次</span>
+                  <span>{tr("互相讨论最多轮次", "Max discussion turns")}</span>
                   <input
                     type="number"
                     min={1}
@@ -1097,13 +1163,21 @@ export function ChatWorkspace({
               <button
                 type="button"
                 onClick={async () => {
-                  if (!window.confirm(`确定清空「${channel.name}」的全部聊天记录吗？`)) return;
+                  if (
+                    !window.confirm(
+                      tr(
+                        `确定清空「${channel.name}」的全部聊天记录吗？`,
+                        `Clear all chat messages in "${channel.name}"?`
+                      )
+                    )
+                  )
+                    return;
                   await api.clearMessages(channel.id);
                   await onRefreshAll();
                 }}
                 className="h-7 px-2.5 rounded-md bg-white border border-[#DEE0E3] hover:border-[#F54A45] hover:text-[#F54A45] text-[#646A73] inline-flex items-center gap-1"
               >
-                <Eraser className="w-3 h-3" /> 清空聊天记录
+                <Eraser className="w-3 h-3" /> {tr("清空聊天记录", "Clear Chat")}
               </button>
               {channel.type === "group" && (
                 <>
@@ -1114,11 +1188,11 @@ export function ChatWorkspace({
                   >
                     {channel.archived ? (
                       <>
-                        <ArchiveRestore className="w-3 h-3" /> 恢复出归档
+                        <ArchiveRestore className="w-3 h-3" /> {tr("恢复出归档", "Unarchive")}
                       </>
                     ) : (
                       <>
-                        <Archive className="w-3 h-3" /> 归档群聊
+                        <Archive className="w-3 h-3" /> {tr("归档群聊", "Archive")}
                       </>
                     )}
                   </button>
@@ -1127,7 +1201,7 @@ export function ChatWorkspace({
                     onClick={() => onDeleteChannel(channel.id)}
                     className="h-7 px-2.5 rounded-md bg-white border border-[#FECDCA] hover:bg-[#FEECEB] text-[#D92D20] inline-flex items-center gap-1"
                   >
-                    <Trash2 className="w-3 h-3" /> 删除群聊
+                    <Trash2 className="w-3 h-3" /> {tr("删除群聊", "Delete")}
                   </button>
                 </>
               )}
@@ -1135,7 +1209,9 @@ export function ChatWorkspace({
           </div>
           {channel.rolling_summary && (
             <div>
-              <span className="font-medium text-[#1F2329]">历史滚动纪要（省流压缩）：</span>
+              <span className="font-medium text-[#1F2329]">
+                {tr("历史滚动纪要（省流压缩）：", "Rolling Summary (Compressed History):")}
+              </span>
               <div className="mt-1 p-2 rounded-lg bg-white border border-[#E5E6EB] text-[#646A73] whitespace-pre-wrap max-h-28 overflow-y-auto">
                 {channel.rolling_summary}
               </div>
@@ -1179,7 +1255,7 @@ export function ChatWorkspace({
               }}
               className="px-3 py-1 rounded-full bg-[#F5F6F7] hover:bg-[#EBEDF0] border border-[#E5E6EB] text-[11.5px] text-[#646A73] disabled:opacity-50"
             >
-              {loadingOlder ? "正在加载更早记录..." : "加载更早的聊天记录"}
+              {loadingOlder ? tr("正在加载更早记录...", "Loading earlier messages...") : tr("加载更早的聊天记录", "Load earlier messages")}
             </button>
           </div>
         )}
@@ -1206,7 +1282,10 @@ export function ChatWorkspace({
             const rawError = String(meta.raw_error || "");
             const isRawOpen = Boolean(expandedRawErrIds[m.id]);
             const fallbackEngine: EngineType = failedEngine === "antigravity" ? "codex" : "antigravity";
-            const fallbackLabel = fallbackEngine === "antigravity" ? "切 AGY 重试" : "切 Codex 重试";
+            const fallbackLabel =
+              fallbackEngine === "antigravity"
+                ? tr("切 AGY 重试", "Retry on AGY")
+                : tr("切 Codex 重试", "Retry on Codex");
             return (
               <div
                 key={m.id}
@@ -1235,7 +1314,10 @@ export function ChatWorkspace({
                               await api.retryFailedMessage(channel.id, m.id);
                             } catch (err) {
                               showTempNote(
-                                `无法重试：${err instanceof Error ? err.message : "当前频道正在执行中"}`,
+                                tr(
+                                  `无法重试：${err instanceof Error ? err.message : "当前频道正在执行中"}`,
+                                  `Cannot retry: ${err instanceof Error ? err.message : "Channel busy"}`
+                                ),
                                 3500
                               );
                             } finally {
@@ -1244,7 +1326,7 @@ export function ChatWorkspace({
                           }}
                           className="px-2 py-0.5 rounded bg-white border border-[#FECDCA] hover:bg-[#FEF3F2] disabled:opacity-50 text-[#D92D20] font-medium"
                         >
-                          {retryingMsgId === m.id ? "提交中..." : "仅重试此角色"}
+                          {retryingMsgId === m.id ? tr("提交中...", "Retrying...") : tr("仅重试此角色", "Retry Agent")}
                         </button>
                         <button
                           type="button"
@@ -1262,7 +1344,10 @@ export function ChatWorkspace({
                               });
                             } catch (err) {
                               showTempNote(
-                                `无法切换重试：${err instanceof Error ? err.message : "当前频道正在执行中"}`,
+                                tr(
+                                  `无法切换重试：${err instanceof Error ? err.message : "当前频道正在执行中"}`,
+                                  `Fallback failed: ${err instanceof Error ? err.message : "Channel busy"}`
+                                ),
                                 3500
                               );
                             } finally {
@@ -1281,14 +1366,14 @@ export function ChatWorkspace({
                             }
                             className="px-1.5 py-0.5 rounded text-[11px] text-[#9A3412] underline"
                           >
-                            {isRawOpen ? "收起详情" : "原始报错"}
+                            {isRawOpen ? tr("收起详情", "Hide Raw") : tr("原始报错", "Raw Error")}
                           </button>
                         )}
                       </span>
                     )}
                     <button
                       type="button"
-                      title="删除该提示"
+                      title={tr("删除该提示", "Delete notice")}
                       onClick={async () => {
                         await api.deleteMessage(channel.id, m.id);
                         await onRefreshAll();
@@ -1348,7 +1433,7 @@ export function ChatWorkspace({
                     className="w-8 h-8 rounded-full shrink-0 flex items-center justify-center text-[11px] font-semibold text-white mt-0.5 shadow-sm"
                     style={{ backgroundColor: "#2B7062" }}
                   >
-                    老板
+                    {tr("老板", "You")}
                   </div>
                 ) : (
                   <AgentAvatar
@@ -1388,17 +1473,23 @@ export function ChatWorkspace({
                       return (
                         <span
                           className="text-[10.5px] text-[#8F959E]"
-                          title={`总输入: ${m.est_input_tokens} | 缓存命中: ${cacheTok} | 净输入: ${netIn} | 输出: ${m.est_output_tokens}`}
+                          title={tr(
+                            `总输入: ${m.est_input_tokens} | 缓存命中: ${cacheTok} | 净输入: ${netIn} | 输出: ${m.est_output_tokens}`,
+                            `Raw in: ${m.est_input_tokens} | Cache read: ${cacheTok} | Net in: ${netIn} | Out: ${m.est_output_tokens}`
+                          )}
                         >
                           {cachePct > 0
-                            ? `净 ~${formatTok(netTotal)} tok (缓存 ${cachePct}%)`
+                            ? tr(
+                                `净 ~${formatTok(netTotal)} tok (缓存 ${cachePct}%)`,
+                                `net ~${formatTok(netTotal)} tok (${cachePct}% cached)`
+                              )
                             : `~${formatTok(rawTotal)} tok`}
                         </span>
                       );
                     })()}
                     {m.is_pinned && (
                       <span className="px-1.5 py-0.5 rounded bg-[#FFF7E6] text-[#D97706] text-[10px] inline-flex items-center gap-0.5">
-                        <Pin className="w-2.5 h-2.5" /> 置顶
+                        <Pin className="w-2.5 h-2.5" /> {tr("置顶", "Pinned")}
                       </span>
                     )}
                     {m.created_at && (
@@ -1419,7 +1510,7 @@ export function ChatWorkspace({
                   <div className="hidden group-hover:flex items-center gap-1 absolute -top-3 right-2 px-1.5 py-0.5 rounded-md bg-white border border-[#E5E6EB] shadow-sm">
                     <button
                       type="button"
-                      title="复制内容"
+                      title={tr("复制内容", "Copy message")}
                       onClick={() => {
                         navigator.clipboard?.writeText(m.content).catch(() => {});
                         setCopiedMsgId(m.id);
@@ -1436,7 +1527,7 @@ export function ChatWorkspace({
                     {channel.type === "group" && (
                       <button
                         type="button"
-                        title="沉淀到项目 SPEC.md"
+                        title={tr("沉淀到项目 SPEC.md", "Append to .hub/SPEC.md")}
                         onClick={async () => {
                           await api.appendSpec(channel.id, m.content, m.sender_name);
                           setPinnedSpecMsgId(m.id);
@@ -1456,7 +1547,7 @@ export function ChatWorkspace({
                     )}
                     <button
                       type="button"
-                      title={m.is_pinned ? "取消置顶" : "置顶关键消息"}
+                      title={m.is_pinned ? tr("取消置顶", "Unpin") : tr("置顶关键消息", "Pin key message")}
                       onClick={async () => {
                         await api.togglePinMessage(channel.id, m.id);
                       }}
@@ -1468,7 +1559,7 @@ export function ChatWorkspace({
                     </button>
                     <button
                       type="button"
-                      title="删除消息"
+                      title={tr("删除消息", "Delete message")}
                       onClick={async () => {
                         await api.deleteMessage(channel.id, m.id);
                         await onRefreshAll();
@@ -1498,11 +1589,11 @@ export function ChatWorkspace({
                                   </button>
                                   <img
                                     src={rawUrl}
-                                    alt={String(children || "图片")}
+                                    alt={String(children || tr("图片", "Image"))}
                                     onClick={() =>
                                       setLightboxImg({
                                         src: rawUrl,
-                                        alt: String(children || "图片"),
+                                        alt: String(children || tr("图片", "Image")),
                                         path: targetHref,
                                       })
                                     }
@@ -1515,7 +1606,7 @@ export function ChatWorkspace({
                               <button
                                 type="button"
                                 onClick={() => handleOpenLocalLink(targetHref)}
-                                title={`点击预览本地文件：${targetHref}`}
+                                title={tr(`点击预览本地文件：${targetHref}`, `Preview local file: ${targetHref}`)}
                                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#EBF2FF] hover:bg-[#DCE7FF] text-[#3370FF] text-[12px] font-medium align-baseline"
                               >
                                 <FileText className="w-3 h-3 shrink-0" />
@@ -1540,12 +1631,12 @@ export function ChatWorkspace({
                           return (
                             <img
                               src={resolvedSrc}
-                              alt={alt || "图片"}
+                              alt={alt || tr("图片", "Image")}
                               onClick={() =>
                                 resolvedSrc &&
                                 setLightboxImg({
                                   src: resolvedSrc,
-                                  alt: alt || "图片",
+                                  alt: alt || tr("图片", "Image"),
                                   path: src && isLocalFileHref(src) ? src : undefined,
                                 })
                               }
@@ -1574,12 +1665,15 @@ export function ChatWorkspace({
                             (TASK_STATUS_LABEL[linkedTask.status] || TASK_STATUS_LABEL.todo).cls
                           }`}
                         >
-                          {(TASK_STATUS_LABEL[linkedTask.status] || TASK_STATUS_LABEL.todo).text}
+                          {isEn
+                            ? (TASK_STATUS_LABEL[linkedTask.status] || TASK_STATUS_LABEL.todo).en
+                            : (TASK_STATUS_LABEL[linkedTask.status] || TASK_STATUS_LABEL.todo).zh}
                         </span>
                       </div>
                       <div className="text-[12px] text-[#646A73] flex flex-wrap gap-x-3 gap-y-1">
                         <span>
-                          执行人：{agentMap.get(linkedTask.assigned_to_agent_id)?.name || linkedTask.assigned_to_agent_id}
+                          {tr("执行人：", "Assignee: ")}
+                          {agentMap.get(linkedTask.assigned_to_agent_id)?.name || linkedTask.assigned_to_agent_id}
                         </span>
                         {linkedTask.branch_name && (
                           <span className="font-mono text-[#3370FF]">{linkedTask.branch_name}</span>
@@ -1594,7 +1688,7 @@ export function ChatWorkspace({
                             }}
                             className="h-7 px-2.5 rounded-md bg-[#3370FF] hover:bg-[#245BDB] text-white text-[12px] font-medium inline-flex items-center gap-1"
                           >
-                            <Play className="w-3 h-3" /> 执行 CLI
+                            <Play className="w-3 h-3" /> {tr("执行 CLI", "Run CLI")}
                           </button>
                         )}
                         {linkedTask.status === "in_review" && (
@@ -1607,35 +1701,36 @@ export function ChatWorkspace({
                                 }}
                                 className="h-7 px-2.5 rounded-md bg-[#F5F6F7] hover:bg-[#EBEDF0] text-[#1F2329] text-[12px] inline-flex items-center gap-1"
                               >
-                                <ShieldCheck className="w-3.5 h-3.5 text-[#3370FF]" /> {preferredReviewer.name} 审查
+                                <ShieldCheck className="w-3.5 h-3.5 text-[#3370FF]" />{" "}
+                                {tr(`${preferredReviewer.name} 审查`, `Review (${preferredReviewer.name})`)}
                               </button>
                             )}
                             <button
                               onClick={async () => {
-                                await api.reviewTask(linkedTask.id, "approve_merge", "合并主分支");
+                                await api.reviewTask(linkedTask.id, "approve_merge", tr("合并主分支", "Merged to main"));
                                 await onRefreshAll();
                               }}
                               className="h-7 px-2.5 rounded-md bg-[#059669] hover:bg-[#047857] text-white text-[12px] font-medium inline-flex items-center gap-1"
                             >
-                              <GitMerge className="w-3.5 h-3.5" /> 批准并合并
+                              <GitMerge className="w-3.5 h-3.5" /> {tr("批准并合并", "Approve & Merge")}
                             </button>
                             <button
                               onClick={async () => {
-                                await api.reviewTask(linkedTask.id, "approve", "验收通过");
+                                await api.reviewTask(linkedTask.id, "approve", tr("验收通过", "Approved"));
                                 await onRefreshAll();
                               }}
                               className="h-7 px-2.5 rounded-md bg-[#EBF2FF] text-[#3370FF] hover:bg-[#DCE8FF] text-[12px] inline-flex items-center gap-1"
                             >
-                              <Check className="w-3.5 h-3.5" /> 仅标记完成
+                              <Check className="w-3.5 h-3.5" /> {tr("仅标记完成", "Mark Done")}
                             </button>
                             <button
                               onClick={async () => {
-                                await api.reviewTask(linkedTask.id, "reject", "打回修改");
+                                await api.reviewTask(linkedTask.id, "reject", tr("打回修改", "Changes requested"));
                                 await onRefreshAll();
                               }}
                               className="h-7 px-2.5 rounded-md bg-[#FEECEB] text-[#F54A45] text-[12px] inline-flex items-center gap-1"
                             >
-                              <RotateCcw className="w-3 h-3" /> 打回
+                              <RotateCcw className="w-3 h-3" /> {tr("打回", "Reject")}
                             </button>
                           </>
                         )}
@@ -1647,14 +1742,14 @@ export function ChatWorkspace({
                             }}
                             className="h-7 px-2.5 rounded-md bg-[#F5F6F7] hover:bg-[#EBEDF0] text-[#646A73] text-[12px] inline-flex items-center gap-1"
                           >
-                            <FolderUp className="w-3.5 h-3.5" /> 归档 Drive
+                            <FolderUp className="w-3.5 h-3.5" /> {tr("归档 Drive", "Archive")}
                           </button>
                         )}
                         <button
                           onClick={() => onOpenTaskDetail(linkedTask.id)}
                           className="h-7 px-2.5 rounded-md border border-[#DEE0E3] hover:bg-[#F5F6F7] text-[#646A73] text-[12px] ml-auto"
                         >
-                          查看日志 / Diff
+                          {tr("查看日志 / Diff", "Logs / Diff")}
                         </button>
                       </div>
                     </div>
@@ -1678,7 +1773,7 @@ export function ChatWorkspace({
                   {streamingMsg.agentName}
                 </span>
                 <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-[#EBF2FF] text-[#3370FF] animate-pulse">
-                  实时流式生成中 · {elapsedSec}s
+                  {tr(`实时流式生成中 · ${elapsedSec}s`, `Streaming · ${elapsedSec}s`)}
                 </span>
               </div>
               <div className="rounded-2xl rounded-tl-md bg-[#F7F8FA] border border-[#3370FF]/30 px-4 py-2.5 text-[13.5px] leading-relaxed text-[#1F2329] whitespace-pre-wrap">
@@ -1711,7 +1806,7 @@ export function ChatWorkspace({
             }}
             className="absolute right-8 -top-9 z-20 h-7 px-3 rounded-full bg-white/95 hover:bg-[#EBF2FF] border border-[#DEE0E3] shadow-md text-[11.5px] text-[#3370FF] font-medium inline-flex items-center gap-1"
           >
-            <ArrowDown className="w-3.5 h-3.5" /> 回到底部
+            <ArrowDown className="w-3.5 h-3.5" /> {tr("回到底部", "Jump to latest")}
           </button>
         )}
         {uploadingFileNote && (
@@ -1721,7 +1816,9 @@ export function ChatWorkspace({
         )}
         {mentionCandidates.length > 0 && (
           <div className="absolute left-6 bottom-full mb-1 w-72 max-h-56 overflow-y-auto bg-white border border-[#E5E6EB] rounded-xl shadow-lg p-1.5 z-30">
-            <div className="px-2 py-1 text-[11px] text-[#8F959E]">选择要 @ 的成员</div>
+            <div className="px-2 py-1 text-[11px] text-[#8F959E]">
+              {tr("选择要 @ 的成员", "Select agent to @mention")}
+            </div>
             {mentionCandidates.map((ag, idx) => (
               <button
                 key={ag.id}
@@ -1820,15 +1917,21 @@ export function ChatWorkspace({
             }}
             placeholder={
               channel.type === "group"
-                ? `给 ${channel.name} 下发指令，输入 @ 选成员，支持拖拽文件进工作区 / Ctrl+V 贴图（Enter 发送，Shift+Enter 换行）`
-                : "私聊当前成员，直接交代偏好或工作要求（支持 Ctrl+V 贴图）..."
+                ? tr(
+                    `给 ${channel.name} 下发指令，输入 @ 选成员，支持拖拽文件进工作区 / Ctrl+V 贴图（Enter 发送，Shift+Enter 换行）`,
+                    `Message #${channel.name} — type @ to mention agents, drag files to workspace or Ctrl+V images (Enter to send)`
+                  )
+                : tr(
+                    "私聊当前成员，直接交代偏好或工作要求（支持 Ctrl+V 贴图）...",
+                    "Direct message this agent with instructions or preferences (supports Ctrl+V images)..."
+                  )
             }
             className="w-full px-4 pt-3 pb-1 text-[13.5px] leading-relaxed text-[#1F2329] placeholder:text-[#8F959E] outline-none resize-none min-h-[44px] max-h-[200px]"
           />
 
           <div className="px-3 py-2 bg-[#FAFAFB] border-t border-[#F0F1F5] flex flex-wrap items-center gap-2 text-[12px]">
             <label
-              title="上传本地图片（也可直接在输入框 Ctrl+V 粘贴截图）"
+              title={tr("上传本地图片（也可直接在输入框 Ctrl+V 粘贴截图）", "Attach image (or Ctrl+V screenshot)")}
               className="h-7 w-7 rounded-md bg-white border border-[#DEE0E3] hover:border-[#3370FF] text-[#646A73] hover:text-[#3370FF] flex items-center justify-center cursor-pointer shrink-0"
             >
               <ImagePlus className="w-3.5 h-3.5" />
@@ -1845,7 +1948,10 @@ export function ChatWorkspace({
             </label>
             {channel.type === "group" && (
               <label
-                title="上传任意文件（视频/PDF/Excel/代码等）到当前项目工作区 uploads/（也可直接拖入输入框）"
+                title={tr(
+                  "上传任意文件（视频/PDF/Excel/代码等）到当前项目工作区 uploads/（也可直接拖入输入框）",
+                  "Upload any file to workspace uploads/ (or drag & drop)"
+                )}
                 className="h-7 w-7 rounded-md bg-white border border-[#DEE0E3] hover:border-[#3370FF] text-[#646A73] hover:text-[#3370FF] flex items-center justify-center cursor-pointer shrink-0"
               >
                 <Paperclip className="w-3.5 h-3.5" />
@@ -1865,17 +1971,20 @@ export function ChatWorkspace({
               <select
                 value={overrideAgentId}
                 onChange={(e) => setOverrideAgentId(e.target.value)}
-                title="仅对本条消息生效（发送后自动复位）；消息里若显式 @ 了其他成员，以 @ 优先"
+                title={tr(
+                  "仅对本条消息生效（发送后自动复位）；消息里若显式 @ 了其他成员，以 @ 优先",
+                  "One-shot speaker override (auto-resets after send); explicit @mentions take priority"
+                )}
                 className={`h-7 px-2 rounded-md border outline-none ${
                   overrideAgentId
                     ? "bg-[#EBF2FF] border-[#3370FF] text-[#3370FF] font-medium"
                     : "bg-white border-[#DEE0E3] text-[#1F2329]"
                 }`}
               >
-                <option value="">自动路由 / @提及</option>
+                <option value="">{tr("自动路由 / @提及", "Auto Route / @mention")}</option>
                 {memberAgents.map((a) => (
                   <option key={a.id} value={a.id}>
-                    仅本条指定: {a.name}
+                    {tr(`仅本条指定: ${a.name}`, `Only once: ${a.name}`)}
                   </option>
                 ))}
               </select>
@@ -1885,8 +1994,8 @@ export function ChatWorkspace({
               list="model-presets"
               value={overrideModel}
               onChange={(e) => setOverrideModel(e.target.value)}
-              placeholder="模型 (默认跟角色)"
-              title="临时模型覆盖（发送后自动复位）"
+              placeholder={tr("模型 (默认跟角色)", "Model (agent default)")}
+              title={tr("临时模型覆盖（发送后自动复位）", "One-shot model override (auto-resets)")}
               className={`h-7 w-40 px-2 rounded-md border placeholder:text-[#8F959E] font-mono outline-none ${
                 overrideModel
                   ? "bg-[#EBF2FF] border-[#3370FF] text-[#3370FF]"
@@ -1906,7 +2015,7 @@ export function ChatWorkspace({
               onChange={setOverrideEffort}
               codexModelEfforts={codexModelEfforts}
               allowEmpty
-              emptyLabel="强度 (默认)"
+              emptyLabel={tr("强度 (默认)", "Effort (default)")}
               className={`h-7 px-2 rounded-md border outline-none text-[12px] ${
                 overrideEffort
                   ? "bg-[#EBF2FF] border-[#3370FF] text-[#3370FF] font-medium"
@@ -1930,7 +2039,7 @@ export function ChatWorkspace({
             <div className="ml-auto flex items-center gap-1.5">
               {queuedCount > 0 && (
                 <span className="px-2 py-0.5 rounded-full bg-[#FFF7E6] text-[#D97706] text-[11px] font-medium">
-                  已排队 {queuedCount} 条
+                  {tr(`已排队 ${queuedCount} 条`, `${queuedCount} queued`)}
                 </span>
               )}
               {isRunning && (
@@ -1938,19 +2047,23 @@ export function ChatWorkspace({
                   type="button"
                   disabled={sending || (!draft.trim() && attachedImages.length === 0)}
                   onClick={() => submitMessage(true)}
-                  title="立即中止当前正在生成的回复，并发送此消息"
+                  title={tr("立即中止当前正在生成的回复，并发送此消息", "Interrupt current generation and send immediately")}
                   className="h-8 px-2.5 rounded-lg bg-[#FEECEB] hover:bg-[#FDD8D6] disabled:opacity-40 text-[#D92D20] text-[12px] font-medium inline-flex items-center gap-1 transition"
                 >
-                  <Zap className="w-3.5 h-3.5" /> 打断重发
+                  <Zap className="w-3.5 h-3.5" /> {tr("打断重发", "Interrupt")}
                 </button>
               )}
               <button
                 type="submit"
                 disabled={sending || (!draft.trim() && attachedImages.length === 0)}
-                title={isRunning ? "等当前角色说完后自动接上处理，不打断正在进行的工作" : "发送消息"}
+                title={
+                  isRunning
+                    ? tr("等当前角色说完后自动接上处理，不打断正在进行的工作", "Queue follow-up after current reply finishes")
+                    : tr("发送消息", "Send message")
+                }
                 className="h-8 px-4 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] disabled:opacity-40 text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 transition"
               >
-                <Send className="w-3.5 h-3.5" /> {isRunning ? "排队发送" : "发送"}
+                <Send className="w-3.5 h-3.5" /> {isRunning ? tr("排队发送", "Queue") : tr("发送", "Send")}
               </button>
             </div>
           </div>
@@ -1962,9 +2075,14 @@ export function ChatWorkspace({
           <div className="w-full max-w-md bg-white border border-[#E5E6EB] rounded-2xl p-5 shadow-xl space-y-3.5">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-[15px] font-semibold text-[#1F2329]">群成员管理 · {channel.name}</h3>
+                <h3 className="text-[15px] font-semibold text-[#1F2329]">
+                  {tr(`群成员管理 · ${channel.name}`, `Channel Members · ${channel.name}`)}
+                </h3>
                 <p className="text-[12px] text-[#646A73]">
-                  勾选要拉入本群的 AI 员工（支持建群后随时中途拉入或移出）
+                  {tr(
+                    "勾选要拉入本群的 AI 员工（支持建群后随时中途拉入或移出）",
+                    "Select AI agents for this channel (add or remove anytime)"
+                  )}
                 </p>
               </div>
               <button
@@ -2008,7 +2126,7 @@ export function ChatWorkspace({
                         inGroup ? "bg-[#3370FF] text-white" : "bg-white border border-[#DEE0E3] text-[#646A73]"
                       }`}
                     >
-                      {inGroup ? "已在群" : "+ 拉进群"}
+                      {inGroup ? tr("已在群", "In Channel") : tr("+ 拉进群", "+ Invite")}
                     </span>
                   </button>
                 );
@@ -2016,14 +2134,16 @@ export function ChatWorkspace({
             </div>
 
             <div className="flex items-center justify-between pt-2 border-t border-[#E5E6EB]">
-              <span className="text-[12px] text-[#8F959E]">已选 {draftMemberIds.length} 位成员</span>
+              <span className="text-[12px] text-[#8F959E]">
+                {tr(`已选 ${draftMemberIds.length} 位成员`, `${draftMemberIds.length} selected`)}
+              </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setShowMemberModal(false)}
                   className="px-3.5 py-1.5 rounded-lg border border-[#DEE0E3] text-[#646A73] text-[12.5px] hover:bg-[#F5F6F7]"
                 >
-                  取消
+                  {tr("取消", "Cancel")}
                 </button>
                 <button
                   type="button"
@@ -2040,7 +2160,7 @@ export function ChatWorkspace({
                   }}
                   className="px-4 py-1.5 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] disabled:opacity-40 text-white text-[12.5px] font-medium"
                 >
-                  {savingMembers ? "保存中..." : "保存群成员"}
+                  {savingMembers ? tr("保存中...", "Saving...") : tr("保存群成员", "Save Members")}
                 </button>
               </div>
             </div>
@@ -2054,10 +2174,14 @@ export function ChatWorkspace({
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h3 className="text-[15px] font-semibold text-[#1F2329]">
-                  项目活契约 SPEC.md · {channel.name}
+                  {tr(`项目活契约 SPEC.md · ${channel.name}`, `Living Project SPEC.md · ${channel.name}`)}
                 </h3>
                 <p className="text-[11.5px] text-[#646A73] font-mono truncate">
-                  {specPath || "工作区 .hub/SPEC.md（任务执行时将直接注入此契约与最近变更 Diff，省流且不走偏）"}
+                  {specPath ||
+                    tr(
+                      "工作区 .hub/SPEC.md（任务执行时将直接注入此契约与最近变更 Diff，省流且不走偏）",
+                      "Workspace .hub/SPEC.md (automatically referenced by engineering tasks)"
+                    )}
                 </p>
               </div>
               <button
@@ -2084,7 +2208,7 @@ export function ChatWorkspace({
                   onClick={() => setShowSpecModal(false)}
                   className="px-3.5 py-1.5 rounded-lg border border-[#DEE0E3] text-[#646A73] text-[12.5px] hover:bg-[#F5F6F7]"
                 >
-                  关闭
+                  {tr("关闭", "Close")}
                 </button>
                 <button
                   type="button"
@@ -2094,14 +2218,19 @@ export function ChatWorkspace({
                     try {
                       const saved = await api.saveSpec(channel.id, specContent);
                       setSpecPath(saved.path);
-                      setSpecTip("已保存到 .hub/SPEC.md，后续任务将自动同步最新契约");
+                      setSpecTip(
+                        tr(
+                          "已保存到 .hub/SPEC.md，后续任务将自动同步最新契约",
+                          "Saved to .hub/SPEC.md; future tasks will sync automatically"
+                        )
+                      );
                     } finally {
                       setSpecSaving(false);
                     }
                   }}
                   className="px-4 py-1.5 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] disabled:opacity-40 text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
                 >
-                  <Save className="w-3.5 h-3.5" /> {specSaving ? "保存中..." : "保存 SPEC"}
+                  <Save className="w-3.5 h-3.5" /> {specSaving ? tr("保存中...", "Saving...") : tr("保存 SPEC", "Save SPEC")}
                 </button>
               </div>
             </div>
@@ -2126,7 +2255,7 @@ export function ChatWorkspace({
                   onClick={() => api.revealLocalFile(localFileModal.path, channel.id).catch(() => {})}
                   className="h-7 px-2.5 rounded-lg bg-[#F5F6F7] hover:bg-[#EBEDF0] text-[#1F2329] text-[12px] inline-flex items-center gap-1"
                 >
-                  <FolderOpen className="w-3.5 h-3.5 text-[#3370FF]" /> 资源管理器定位
+                  <FolderOpen className="w-3.5 h-3.5 text-[#3370FF]" /> {tr("资源管理器定位", "Reveal in Explorer")}
                 </button>
                 <button
                   type="button"
@@ -2160,7 +2289,7 @@ export function ChatWorkspace({
                 onClick={() => api.revealLocalFile(lightboxImg.path!, channel.id).catch(() => {})}
                 className="px-2 py-0.5 rounded-full bg-[#EBF2FF] text-[#3370FF] hover:bg-[#DCE7FF] inline-flex items-center gap-1"
               >
-                <FolderOpen className="w-3 h-3" /> 定位文件
+                <FolderOpen className="w-3 h-3" /> {tr("定位文件", "Reveal File")}
               </button>
             )}
             <button
@@ -2187,7 +2316,7 @@ export function ChatWorkspace({
               <div className="flex items-center gap-2 min-w-0">
                 <Globe className="w-4 h-4 text-[#0284c7] shrink-0" />
                 <span className="text-[13.5px] font-semibold text-[#1F2329] truncate">
-                  本地项目预览 · {channel.name}
+                  {tr(`本地项目预览 · ${channel.name}`, `Local Project Preview · ${channel.name}`)}
                 </span>
                 {previewModal.url && (
                   <span className="px-2 py-0.5 rounded bg-white border border-[#E5E6EB] font-mono text-[11px] text-[#646A73] truncate max-w-xs">
@@ -2203,7 +2332,7 @@ export function ChatWorkspace({
                     rel="noreferrer"
                     className="h-7 px-2.5 rounded-lg bg-white border border-[#DEE0E3] hover:border-[#3370FF] text-[#1F2329] inline-flex items-center gap-1"
                   >
-                    <ExternalLink className="w-3.5 h-3.5" /> 外部打开
+                    <ExternalLink className="w-3.5 h-3.5" /> {tr("外部打开", "Open External")}
                   </a>
                 )}
                 {(previewModal.mode === "dev_server" || previewModal.mode === "static") && (
@@ -2215,7 +2344,7 @@ export function ChatWorkspace({
                     }}
                     className="h-7 px-2.5 rounded-lg bg-[#FEECEB] hover:bg-[#FDD8D6] text-[#F54A45] font-medium inline-flex items-center gap-1"
                   >
-                    <Square className="w-3 h-3 fill-current" /> 停止预览服务
+                    <Square className="w-3 h-3 fill-current" /> {tr("停止预览服务", "Stop Preview")}
                   </button>
                 )}
                 <button
@@ -2229,10 +2358,14 @@ export function ChatWorkspace({
             </div>
             <div className="flex-1 bg-[#F7F8FA] flex items-center justify-center">
               {previewModal.loading ? (
-                <div className="text-[13px] text-[#646A73]">正在检测并启动本地预览服务...</div>
+                <div className="text-[13px] text-[#646A73]">
+                  {tr("正在检测并启动本地预览服务...", "Detecting & starting local preview server...")}
+                </div>
               ) : previewModal.error ? (
                 <div className="max-w-md text-center space-y-2 p-6">
-                  <div className="text-[13.5px] font-medium text-[#D92D20]">无法启动本地预览</div>
+                  <div className="text-[13.5px] font-medium text-[#D92D20]">
+                    {tr("无法启动本地预览", "Cannot Start Local Preview")}
+                  </div>
                   <div className="text-[12px] text-[#646A73]">{previewModal.error}</div>
                 </div>
               ) : (

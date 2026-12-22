@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useI18n } from "../i18n";
 import type { EffortType, EngineType } from "../types";
 
 interface ModelSelectorProps {
@@ -72,9 +73,11 @@ export function ModelSelector({
   onChange,
   agyModels,
   codexModels,
-  placeholder = "默认模型",
+  placeholder,
   className = "",
 }: ModelSelectorProps) {
+  const { tr } = useI18n();
+  const resolvedPlaceholder = placeholder ?? tr("默认模型", "Default model");
   const options =
     engine === "antigravity"
       ? agyModels
@@ -100,7 +103,7 @@ export function ModelSelector({
         <input
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          placeholder="输入精确模型 slug"
+          placeholder={tr("输入精确模型 slug", "Enter exact model slug")}
           className={`flex-1 min-w-0 font-mono ${className}`}
         />
         <button
@@ -111,7 +114,7 @@ export function ModelSelector({
           }}
           className="px-2 rounded-lg border border-[#DEE0E3] bg-white text-[11px] text-[#646A73] hover:text-[#1F2329] shrink-0"
         >
-          列表
+          {tr("列表", "List")}
         </button>
       </div>
     );
@@ -129,13 +132,13 @@ export function ModelSelector({
       }}
       className={`font-mono ${className}`}
     >
-      <option value="">{placeholder}</option>
+      <option value="">{resolvedPlaceholder}</option>
       {options.map((m) => (
         <option key={m} value={m}>
           {m}
         </option>
       ))}
-      <option value="__custom__">自定义模型 ID...</option>
+      <option value="__custom__">{tr("自定义模型 ID...", "Custom model ID...")}</option>
     </select>
   );
 }
@@ -151,7 +154,7 @@ interface EffortSelectorProps {
   className?: string;
 }
 
-const EFFORT_LABELS: Record<EffortType, string> = {
+const EFFORT_LABELS_ZH: Record<EffortType, string> = {
   none: "none (关闭思考)",
   low: "low (省流快速)",
   medium: "medium (均衡)",
@@ -161,6 +164,16 @@ const EFFORT_LABELS: Record<EffortType, string> = {
   ultra: "ultra (极限)",
 };
 
+const EFFORT_LABELS_EN: Record<EffortType, string> = {
+  none: "none (no thinking)",
+  low: "low (fast & lean)",
+  medium: "medium (balanced)",
+  high: "high (deep)",
+  xhigh: "xhigh (extra deep)",
+  max: "max (maximum)",
+  ultra: "ultra (extreme)",
+};
+
 export function EffortSelector({
   engine,
   model,
@@ -168,17 +181,23 @@ export function EffortSelector({
   onChange,
   codexModelEfforts = {},
   allowEmpty = false,
-  emptyLabel = "强度 (默认)",
+  emptyLabel,
   className = "",
 }: EffortSelectorProps) {
+  const { isEn, tr } = useI18n();
+  const resolvedEmpty = emptyLabel ?? tr("强度 (默认)", "Effort (default)");
+  const labels = isEn ? EFFORT_LABELS_EN : EFFORT_LABELS_ZH;
   const embedded = engine === "antigravity" ? extractEmbeddedEffort(model) : null;
   if (embedded) {
     return (
       <div
-        title={`当前模型 ${model} 已自带 ${embedded} 思考档位`}
+        title={tr(
+          `当前模型 ${model} 已自带 ${embedded} 思考档位`,
+          `Model ${model} has built-in "${embedded}" reasoning tier`
+        )}
         className={`flex items-center px-2.5 text-[#8F959E] bg-[#F2F3F5] border border-[#DEE0E3] cursor-not-allowed select-none truncate ${className}`}
       >
-        模型自带 ({embedded})
+        {tr(`模型自带 (${embedded})`, `Built-in (${embedded})`)}
       </div>
     );
   }
@@ -193,10 +212,10 @@ export function EffortSelector({
       onChange={(e) => onChange(e.target.value as "" | EffortType)}
       className={className}
     >
-      {allowEmpty && <option value="">{emptyLabel}</option>}
+      {allowEmpty && <option value="">{resolvedEmpty}</option>}
       {levels.map((lv) => (
         <option key={lv} value={lv}>
-          {EFFORT_LABELS[lv] || lv}
+          {labels[lv] || lv}
         </option>
       ))}
     </select>

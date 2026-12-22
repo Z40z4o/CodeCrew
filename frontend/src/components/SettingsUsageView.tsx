@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Bot, Copy, Download, Gauge, PlugZap, Plus, RefreshCw, Save, Send, Trash2, Upload, Webhook } from "lucide-react";
+import { Bot, Copy, Download, Gauge, Languages, PlugZap, Plus, RefreshCw, Save, Send, Trash2, Upload, Webhook } from "lucide-react";
 import { api } from "../api";
+import { useI18n } from "../i18n";
 import { AgentAvatar, AVATAR_COLOR_PALETTE, AVATAR_EMOJI_PRESETS } from "./AgentAvatar";
 import {
   EffortSelector,
@@ -45,6 +46,7 @@ export function SettingsUsageView({
   onOpenNewAgent,
   onDeleteAgent,
 }: SettingsUsageViewProps) {
+  const { locale, setLocale, tr } = useI18n();
   const [editing, setEditing] = useState<Agent | null>(null);
   const [orch, setOrch] = useState<OrchestratorConfig>(orchestratorConfig);
   const [budgetInput, setBudgetInput] = useState<number>(usage?.daily_token_budget ?? 200000);
@@ -60,7 +62,7 @@ export function SettingsUsageView({
   }, [usage?.daily_token_budget]);
 
   const [imProvider, setImProvider] = useState<IntegrationProvider>("feishu");
-  const [imName, setImName] = useState("飞书研发大群");
+  const [imName, setImName] = useState("");
   const [imUrl, setImUrl] = useState("");
   const [imChannel, setImChannel] = useState(channels[0]?.id || "proj-demo");
   const [mcpInfo, setMcpInfo] = useState<McpInfo | null>(null);
@@ -95,7 +97,7 @@ export function SettingsUsageView({
       allow_native_skills: editing.allow_native_skills,
     });
     setEditing(null);
-    setNotice("角色配置已保存");
+    setNotice(tr("角色配置已保存", "Agent settings saved"));
     await onRefreshAll();
   };
 
@@ -108,26 +110,71 @@ export function SettingsUsageView({
           </div>
         )}
 
+        {/* Language / Interface Preferences */}
+        <section className="p-4 rounded-2xl bg-white border border-[#E5E6EB] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Languages className="w-5 h-5 text-[#3370FF]" />
+            <div>
+              <h2 className="text-[15px] font-semibold text-[#1F2329]">
+                {tr("界面语言 / Interface Language", "Interface Language / 界面语言")}
+              </h2>
+              <p className="text-[12px] text-[#646A73]">
+                {tr(
+                  "支持中英文无缝切换（即时生效，自动记忆在本机浏览器）",
+                  "Switch seamlessly between English and Simplified Chinese (saved locally)"
+                )}
+              </p>
+            </div>
+          </div>
+          <div className="inline-flex rounded-lg bg-[#F5F6F7] p-1 border border-[#E5E6EB] text-[12.5px]">
+            <button
+              type="button"
+              onClick={() => setLocale("zh")}
+              className={`px-3 py-1 rounded-md font-medium transition ${
+                locale === "zh"
+                  ? "bg-white text-[#3370FF] shadow-sm"
+                  : "text-[#646A73] hover:text-[#1F2329]"
+              }`}
+            >
+              简体中文
+            </button>
+            <button
+              type="button"
+              onClick={() => setLocale("en")}
+              className={`px-3 py-1 rounded-md font-medium transition ${
+                locale === "en"
+                  ? "bg-white text-[#3370FF] shadow-sm"
+                  : "text-[#646A73] hover:text-[#1F2329]"
+              }`}
+            >
+              English
+            </button>
+          </div>
+        </section>
+
         {/* 0. Orchestrator Model Configuration */}
         <section className="p-5 rounded-2xl bg-white border border-[#E5E6EB] space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-[16px] font-semibold text-[#1F2329]">
-                群聊调度器（Orchestrator）模型配置
+                {tr("群聊调度器（Orchestrator）模型配置", "Group Chat Orchestrator Configuration")}
               </h2>
               <p className="text-[12.5px] text-[#646A73]">
-                控制无 @ 提及时谁来决定下一棒发言与提前收口。「规则调度」0 Token 消耗；「模型智能调度」可选 `gemini-pro-orchestrator-neon` 等模型动态派棒。
+                {tr(
+                  "控制无 @ 提及时谁来决定下一棒发言与提前收口。「规则调度」0 Token 消耗；「模型智能调度」可选 `gemini-pro-orchestrator-neon` 等模型动态派棒。",
+                  'Controls speaker routing when no agent is @mentioned. "Rule-based" costs 0 tokens; "LLM Orchestrator" dynamically picks speakers.'
+                )}
               </p>
             </div>
             <button
               onClick={async () => {
                 await api.updateOrchestratorConfig(orch);
-                setNotice("Orchestrator 调度器配置已保存");
+                setNotice(tr("Orchestrator 调度器配置已保存", "Orchestrator configuration saved"));
                 await onRefreshAll();
               }}
               className="h-8 px-3.5 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
             >
-              <Save className="w-3.5 h-3.5" /> 保存调度器
+              <Save className="w-3.5 h-3.5" /> {tr("保存调度器", "Save Orchestrator")}
             </button>
           </div>
 
@@ -139,8 +186,12 @@ export function SettingsUsageView({
               }
               className="h-9 px-2.5 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3]"
             >
-              <option value="rule_based">规则调度（0 Token · 推荐省流）</option>
-              <option value="llm">模型智能调度（Orchestrator 模型）</option>
+              <option value="rule_based">
+                {tr("规则调度（0 Token · 推荐省流）", "Rule-based (0 Token · Recommended)")}
+              </option>
+              <option value="llm">
+                {tr("模型智能调度（Orchestrator 模型）", "LLM Smart Routing (Orchestrator)")}
+              </option>
             </select>
             <select
               value={orch.engine}
@@ -188,10 +239,13 @@ export function SettingsUsageView({
               <PlugZap className="w-5 h-5 text-[#3370FF]" />
               <div>
                 <h2 className="text-[16px] font-semibold text-[#1F2329]">
-                  内置 `hub-mcp` 强类型工具桥接（Phase C）
+                  {tr("内置 `hub-mcp` 强类型工具桥接", "Built-in `hub-mcp` Typed Tool Bridge")}
                 </h2>
                 <p className="text-[12.5px] text-[#646A73]">
-                  向 `agy` 与 `codex` 暴露强类型 MCP 工具，替代脆弱文本正则；Codex 工程任务已默认动态注入。Endpoint：
+                  {tr(
+                    "向 `agy`、`codex` 及外部 MCP 客户端暴露强类型工具；Codex 工程任务默认动态注入。Endpoint：",
+                    "Exposes 7 strongly typed MCP tools to `agy`, `codex`, and external MCP clients. Endpoint:"
+                  )}
                   <code className="ml-1 px-1.5 py-0.5 rounded bg-[#F5F6F7] font-mono text-[11.5px] text-[#1F2329]">
                     {mcpInfo?.url || "http://127.0.0.1:18420/mcp"}
                   </code>
@@ -215,12 +269,15 @@ export function SettingsUsageView({
                   );
                   navigator.clipboard?.writeText(cfg).catch(() => {});
                   setNotice(
-                    "已复制 WorkBuddy / 外部客户端 MCP 配置 JSON（可粘贴到 WorkBuddy 设置 → MCP 或 ~/.workbuddy/mcp.json）"
+                    tr(
+                      "已复制 WorkBuddy / 外部客户端 MCP 配置 JSON（可粘贴到 WorkBuddy 设置 → MCP 或 ~/.workbuddy/mcp.json）",
+                      "Copied external MCP client JSON config (paste into your MCP client settings)"
+                    )
                   );
                 }}
                 className="h-8 px-3 rounded-lg bg-white border border-[#DEE0E3] hover:border-[#3370FF] text-[#1F2329] text-[12px] font-medium inline-flex items-center gap-1.5"
               >
-                <Copy className="w-3.5 h-3.5" /> 复制 WorkBuddy MCP 配置
+                <Copy className="w-3.5 h-3.5" /> {tr("复制外部 MCP 配置", "Copy MCP Config")}
               </button>
               <button
                 type="button"
@@ -231,9 +288,10 @@ export function SettingsUsageView({
                     const res = await api.registerMcpClis();
                     setMcpReg(res);
                     setNotice(
-                      `hub-mcp 注册完成：AGY=${res.agy.ok ? "成功" : "失败"} · Codex=${
-                        res.codex.ok ? "成功" : "失败"
-                      }`
+                      tr(
+                        `hub-mcp 注册完成：AGY=${res.agy.ok ? "成功" : "失败"} · Codex=${res.codex.ok ? "成功" : "失败"}`,
+                        `hub-mcp registered: AGY=${res.agy.ok ? "OK" : "Failed"} · Codex=${res.codex.ok ? "OK" : "Failed"}`
+                      )
                     );
                   } finally {
                     setMcpLoading(false);
@@ -242,7 +300,9 @@ export function SettingsUsageView({
                 className="h-8 px-3.5 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] disabled:opacity-50 text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
               >
                 <PlugZap className="w-3.5 h-3.5" />{" "}
-                {mcpLoading ? "正在注册..." : "一键注册到 AGY & Codex CLI"}
+                {mcpLoading
+                  ? tr("正在注册...", "Registering...")
+                  : tr("一键注册到 AGY & Codex CLI", "Register in AGY & Codex CLI")}
               </button>
             </div>
           </div>
@@ -268,16 +328,16 @@ export function SettingsUsageView({
               )}
               <div className="p-3 rounded-xl bg-[#F7F8FA] border border-[#E5E6EB] text-[12px] grid grid-cols-1 md:grid-cols-2 gap-2">
                 <div>
-                  <span className="font-semibold">AGY CLI：</span>
+                  <span className="font-semibold">AGY CLI: </span>
                   <span className={mcpReg.agy.ok ? "text-[#059669]" : "text-[#F54A45]"}>
-                    {mcpReg.agy.ok ? "✅ 已注册" : "❌ 未完成"}
+                    {mcpReg.agy.ok ? tr("✅ 已注册", "✅ Registered") : tr("❌ 未完成", "❌ Failed")}
                   </span>
                   <span className="text-[#646A73] ml-1.5 font-mono text-[11px]">{mcpReg.agy.detail}</span>
                 </div>
                 <div>
-                  <span className="font-semibold">Codex CLI：</span>
+                  <span className="font-semibold">Codex CLI: </span>
                   <span className={mcpReg.codex.ok ? "text-[#059669]" : "text-[#F54A45]"}>
-                    {mcpReg.codex.ok ? "✅ 已注册" : "❌ 未完成"}
+                    {mcpReg.codex.ok ? tr("✅ 已注册", "✅ Registered") : tr("❌ 未完成", "❌ Failed")}
                   </span>
                   <span className="text-[#646A73] ml-1.5 font-mono text-[11px]">{mcpReg.codex.detail}</span>
                 </div>
@@ -288,15 +348,18 @@ export function SettingsUsageView({
 
         {/* 1. Agent Roster & Native Skill Delegation */}
         <section className="p-5 rounded-2xl bg-white border border-[#E5E6EB] space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Bot className="w-5 h-5 text-[#3370FF]" />
               <div>
                 <h2 className="text-[16px] font-semibold text-[#1F2329]">
-                  AI 员工角色与引擎配置
+                  {tr("AI 员工角色与引擎配置", "AI Agent Roster & Engine Configuration")}
                 </h2>
                 <p className="text-[12.5px] text-[#646A73]">
-                  支持为每个角色独立切换引擎（Antigravity CLI / Codex CLI）、模型、思考强度，以及一键开启原生 Skills 调用。
+                  {tr(
+                    "支持为每个角色独立切换引擎（Antigravity CLI / Codex CLI / API）、模型、思考强度，以及一键开启原生 Skills 调用。",
+                    "Configure each agent's engine (Antigravity CLI / Codex CLI / OpenAI API), model, reasoning effort, and native CLI skills."
+                  )}
                 </p>
               </div>
             </div>
@@ -314,14 +377,19 @@ export function SettingsUsageView({
                   a.download = "ai-company-team-preset.json";
                   a.click();
                   URL.revokeObjectURL(url);
-                  setNotice(`已导出 ${preset.agents.length} 个员工角色模板（不含任何个人聊天记录）`);
+                  setNotice(
+                    tr(
+                      `已导出 ${preset.agents.length} 个员工角色模板（不含任何个人聊天记录）`,
+                      `Exported ${preset.agents.length} agent presets (zero chat logs included)`
+                    )
+                  );
                 }}
                 className="h-8 px-3 rounded-lg bg-white border border-[#DEE0E3] hover:border-[#3370FF] text-[#1F2329] text-[12px] font-medium inline-flex items-center gap-1.5"
               >
-                <Download className="w-3.5 h-3.5" /> 导出团队模板
+                <Download className="w-3.5 h-3.5" /> {tr("导出团队模板", "Export Preset")}
               </button>
               <label className="h-8 px-3 rounded-lg bg-white border border-[#DEE0E3] hover:border-[#3370FF] text-[#1F2329] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer">
-                <Upload className="w-3.5 h-3.5" /> 导入模板
+                <Upload className="w-3.5 h-3.5" /> {tr("导入模板", "Import Preset")}
                 <input
                   type="file"
                   accept="application/json,.json"
@@ -336,10 +404,18 @@ export function SettingsUsageView({
                         const res = await api.importTeamPreset(parsed);
                         await onRefreshAll();
                         setNotice(
-                          `团队模板导入成功：新增 ${res.created} 个、更新 ${res.updated} 个员工角色`
+                          tr(
+                            `团队模板导入成功：新增 ${res.created} 个、更新 ${res.updated} 个员工角色`,
+                            `Imported preset: ${res.created} created, ${res.updated} updated`
+                          )
                         );
                       } catch (err) {
-                        setNotice(`导入失败：${err instanceof Error ? err.message : "JSON 格式错误"}`);
+                        setNotice(
+                          tr(
+                            `导入失败：${err instanceof Error ? err.message : "JSON 格式错误"}`,
+                            `Import failed: ${err instanceof Error ? err.message : "Invalid JSON"}`
+                          )
+                        );
                       }
                     };
                     reader.readAsText(file);
@@ -352,18 +428,21 @@ export function SettingsUsageView({
                   const res = await api.refreshModels();
                   await onRefreshAll();
                   setNotice(
-                    `已刷新模型列表：Codex ${res.codex_models.length} 个 · AGY ${res.agy_models.length} 个`
+                    tr(
+                      `已刷新模型列表：Codex ${res.codex_models.length} 个 · AGY ${res.agy_models.length} 个`,
+                      `Refreshed models: Codex (${res.codex_models.length}) · AGY (${res.agy_models.length})`
+                    )
                   );
                 }}
                 className="h-8 px-3 rounded-lg bg-white border border-[#DEE0E3] hover:border-[#3370FF] text-[#1F2329] text-[12.5px] font-medium inline-flex items-center gap-1.5"
               >
-                <RefreshCw className="w-3.5 h-3.5" /> 刷新模型列表
+                <RefreshCw className="w-3.5 h-3.5" /> {tr("刷新模型列表", "Refresh Models")}
               </button>
               <button
                 onClick={onOpenNewAgent}
                 className="h-8 px-3 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] text-white text-[12.5px] font-medium inline-flex items-center gap-1"
               >
-                <Plus className="w-3.5 h-3.5" /> 新增角色
+                <Plus className="w-3.5 h-3.5" /> {tr("新增角色", "New Agent")}
               </button>
             </div>
           </div>
@@ -387,17 +466,17 @@ export function SettingsUsageView({
                       onClick={() => setEditing({ ...a })}
                       className="px-2.5 py-1 rounded-md bg-white border border-[#DEE0E3] hover:border-[#3370FF] text-[12px] text-[#3370FF]"
                     >
-                      编辑
+                      {tr("编辑", "Edit")}
                     </button>
                     {onDeleteAgent && (
                       <button
                         type="button"
-                        title="删除角色"
+                        title={tr("删除角色", "Delete agent")}
                         onClick={async () => {
                           const ok = await onDeleteAgent(a.id);
                           if (ok !== false) {
                             if (editing?.id === a.id) setEditing(null);
-                            setNotice(`已删除员工角色：${a.name}`);
+                            setNotice(tr(`已删除员工角色：${a.name}`, `Deleted agent: ${a.name}`));
                           }
                         }}
                         className="p-1.5 rounded-md bg-white border border-[#DEE0E3] hover:border-[#F54A45] text-[#8F959E] hover:text-[#F54A45]"
@@ -420,12 +499,12 @@ export function SettingsUsageView({
                   </span>
                   {a.allow_native_skills && (
                     <span className="px-2 py-0.5 rounded bg-[#E8F8F0] text-[#059669]">
-                      原生 CLI Skills
+                      {tr("原生 CLI Skills", "Native CLI Skills")}
                     </span>
                   )}
                   {a.can_execute_code && (
                     <span className="px-2 py-0.5 rounded bg-[#FFF7E6] text-[#D97706]">
-                      可执行代码
+                      {tr("可执行代码", "Code Execution")}
                     </span>
                   )}
                 </div>
@@ -436,19 +515,19 @@ export function SettingsUsageView({
           {editing && (
             <div className="p-4 rounded-xl bg-[#F7F8FA] border border-[#3370FF]/40 space-y-3">
               <div className="flex items-center justify-between text-[13.5px] font-semibold text-[#1F2329]">
-                <span>编辑员工：{editing.name}</span>
+                <span>{tr(`编辑员工：${editing.name}`, `Edit Agent: ${editing.name}`)}</span>
                 <button
                   onClick={() => setEditing(null)}
                   className="text-[12px] text-[#646A73] hover:text-[#1F2329]"
                 >
-                  取消
+                  {tr("取消", "Cancel")}
                 </button>
               </div>
               <div className="p-3 rounded-xl bg-white border border-[#E5E6EB] flex flex-wrap items-center gap-4">
                 <AgentAvatar agent={editing} size="lg" />
                 <div className="flex flex-wrap items-center gap-2 text-[12px]">
                   <label className="h-8 px-3 rounded-lg bg-[#EBF2FF] hover:bg-[#DCE7FF] text-[#3370FF] font-medium inline-flex items-center gap-1.5 cursor-pointer">
-                    <Upload className="w-3.5 h-3.5" /> 上传头像图片
+                    <Upload className="w-3.5 h-3.5" /> {tr("上传头像图片", "Upload Avatar")}
                     <input
                       type="file"
                       accept="image/png,image/jpeg,image/webp,image/gif"
@@ -464,7 +543,7 @@ export function SettingsUsageView({
                           setEditing((prev) =>
                             prev ? { ...prev, avatar_url: updated.avatar_url } : prev
                           );
-                          setNotice("头像已上传更新");
+                          setNotice(tr("头像已上传更新", "Avatar updated"));
                           await onRefreshAll();
                         };
                         reader.readAsDataURL(file);
@@ -484,7 +563,7 @@ export function SettingsUsageView({
                       }}
                       className="h-8 px-2.5 rounded-lg border border-[#DEE0E3] text-[#646A73] hover:text-[#1F2329]"
                     >
-                      恢复文字头像
+                      {tr("恢复文字头像", "Reset to Text")}
                     </button>
                   )}
                   <div className="flex items-center gap-1 ml-1">
@@ -497,7 +576,7 @@ export function SettingsUsageView({
                           editing.avatar_color === c ? "border-[#1F2329] scale-110" : "border-transparent"
                         }`}
                         style={{ backgroundColor: c }}
-                        title={`底色 ${c}`}
+                        title={tr(`底色 ${c}`, `Color ${c}`)}
                       />
                     ))}
                   </div>
@@ -527,7 +606,7 @@ export function SettingsUsageView({
                   value={editing.name}
                   onChange={(e) => setEditing({ ...editing, name: e.target.value })}
                   className="h-9 px-2.5 rounded-lg bg-white border border-[#DEE0E3]"
-                  placeholder="名称"
+                  placeholder={tr("名称", "Name")}
                 />
                 <select
                   value={editing.engine}
@@ -544,7 +623,7 @@ export function SettingsUsageView({
                   <option value="antigravity">antigravity (agy CLI)</option>
                   <option value="codex">codex CLI</option>
                   <option value="openai_compat">openai_compat</option>
-                  <option value="mock">mock (离线测试)</option>
+                  <option value="mock">{tr("mock (离线测试)", "mock (offline)")}</option>
                 </select>
                 <ModelSelector
                   engine={editing.engine}
@@ -588,7 +667,7 @@ export function SettingsUsageView({
                         setEditing({ ...editing, allow_native_skills: e.target.checked })
                       }
                     />
-                    允许原生调用本地 agy / codex Skills 与插件
+                    {tr("允许原生调用本地 agy / codex Skills 与插件", "Allow native local agy / codex skills & plugins")}
                   </label>
                   <label className="flex items-center gap-2">
                     <input
@@ -598,30 +677,33 @@ export function SettingsUsageView({
                         setEditing({ ...editing, can_execute_code: e.target.checked })
                       }
                     />
-                    允许通过 CLI 改代码
+                    {tr("允许通过 CLI 改代码", "Allow executing code tasks via CLI")}
                   </label>
                 </div>
                 <button
                   onClick={saveAgent}
                   className="h-8 px-4 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
                 >
-                  <Save className="w-3.5 h-3.5" /> 保存角色
+                  <Save className="w-3.5 h-3.5" /> {tr("保存角色", "Save Agent")}
                 </button>
               </div>
             </div>
           )}
         </section>
 
-        {/* 2. Phase 3: External IM Bridge (Feishu / Slack / Discord) */}
+        {/* 2. External IM Bridge (Feishu / Slack / Discord) */}
         <section className="p-5 rounded-2xl bg-white border border-[#E5E6EB] space-y-4">
           <div className="flex items-center gap-2">
             <Webhook className="w-5 h-5 text-[#3370FF]" />
             <div>
               <h2 className="text-[16px] font-semibold text-[#1F2329]">
-                Phase 3 · 外部 IM 机器人桥接（飞书 / Slack / Discord）
+                {tr("外部 IM 机器人桥接（飞书 / Slack / Discord）", "External IM Webhooks (Feishu / Slack / Discord)")}
               </h2>
               <p className="text-[12.5px] text-[#646A73]">
-                任务待验收、合并完成或群讨论到达轮次上限时自动推送卡片；飞书双向回调地址：
+                {tr(
+                  "任务待验收、合并完成或群讨论到达轮次上限时自动推送卡片；飞书双向回调地址：",
+                  "Push notifications on task review, merges, or turn limits; Feishu inbound callback:"
+                )}
                 <code className="ml-1 px-1.5 py-0.5 rounded bg-[#F5F6F7] font-mono text-[#3370FF]">
                   POST /api/integrations/feishu/webhook
                 </code>
@@ -634,12 +716,12 @@ export function SettingsUsageView({
               e.preventDefault();
               await api.createIntegration({
                 provider: imProvider,
-                name: imName.trim() || "外部群通知",
+                name: imName.trim() || tr("外部群通知", "IM Webhook"),
                 webhook_url: imUrl.trim(),
                 default_channel_id: imChannel,
               });
               setImUrl("");
-              setNotice("已添加外部 IM Webhook 集成");
+              setNotice(tr("已添加外部 IM Webhook 集成", "External IM webhook added"));
               await onRefreshAll();
             }}
             className="grid grid-cols-1 md:grid-cols-12 gap-2.5 text-[12.5px]"
@@ -649,14 +731,14 @@ export function SettingsUsageView({
               onChange={(e) => setImProvider(e.target.value as IntegrationProvider)}
               className="md:col-span-2 h-9 px-2.5 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3]"
             >
-              <option value="feishu">飞书卡片</option>
+              <option value="feishu">{tr("飞书卡片", "Feishu")}</option>
               <option value="slack">Slack</option>
               <option value="discord">Discord</option>
             </select>
             <input
               value={imName}
               onChange={(e) => setImName(e.target.value)}
-              placeholder="机器人名称"
+              placeholder={tr("机器人名称，如飞书研发大群", "Bot name, e.g. Engineering Alerts")}
               className="md:col-span-2 h-9 px-2.5 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3]"
             />
             <input
@@ -672,7 +754,7 @@ export function SettingsUsageView({
             >
               {groupChannels.map((c) => (
                 <option key={c.id} value={c.id}>
-                  绑定: {c.name}
+                  {tr(`绑定: ${c.name}`, `Bind: ${c.name}`)}
                 </option>
               ))}
             </select>
@@ -680,7 +762,7 @@ export function SettingsUsageView({
               type="submit"
               className="md:col-span-1 h-9 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] text-white font-medium"
             >
-              添加
+              {tr("添加", "Add")}
             </button>
           </form>
 
@@ -696,18 +778,23 @@ export function SettingsUsageView({
                   </span>
                   <span className="font-medium text-[#1F2329]">{item.name}</span>
                   <span className="ml-2 text-[#8F959E] font-mono text-[11.5px]">
-                    {item.webhook_url || "(未填 Webhook URL，仅作入站配置)"}
+                    {item.webhook_url || tr("(未填 Webhook URL，仅作入站配置)", "(No outbound URL — inbound only)")}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     onClick={async () => {
                       const res = await api.testIntegration(item.id);
-                      setNotice(`测试发送: ${res.ok ? "成功" : "失败"} (${res.detail})`);
+                      setNotice(
+                        tr(
+                          `测试发送: ${res.ok ? "成功" : "失败"} (${res.detail})`,
+                          `Test ping: ${res.ok ? "OK" : "Failed"} (${res.detail})`
+                        )
+                      );
                     }}
                     className="h-7 px-2.5 rounded-md bg-white border border-[#DEE0E3] hover:border-[#3370FF] text-[12px] inline-flex items-center gap-1"
                   >
-                    <Send className="w-3 h-3" /> 测试推送
+                    <Send className="w-3 h-3" /> {tr("测试推送", "Test")}
                   </button>
                   <button
                     onClick={async () => {
@@ -731,15 +818,18 @@ export function SettingsUsageView({
               <Gauge className="w-5 h-5 text-[#3370FF]" />
               <div>
                 <h2 className="text-[16px] font-semibold text-[#1F2329]">
-                  Token 消耗统计与每日预算治理
+                  {tr("Token 消耗统计与每日预算治理", "Token Telemetry & Daily Budget Governance")}
                 </h2>
                 <p className="text-[12.5px] text-[#646A73]">
-                  系统运行时已启用三层上下文压缩 + `[PASS]` 沉默跳过 + 轮次熔断，以下是实时估算用量。
+                  {tr(
+                    "系统已启用两级增量压缩 + 置顶保活 + `rules_hash` 差量热同步 + 轮次熔断，以下是实时用量。",
+                    "Two-tier delta compression, pinned context, `rules_hash` hot sync, and turn caps are active."
+                  )}
                 </p>
               </div>
             </div>
             <div className="flex items-center gap-2 text-[12.5px]">
-              <span className="text-[#646A73]">日预算上限</span>
+              <span className="text-[#646A73]">{tr("日预算上限", "Daily budget")}</span>
               <input
                 type="number"
                 value={budgetInput}
@@ -749,22 +839,27 @@ export function SettingsUsageView({
               <button
                 onClick={async () => {
                   await api.updateBudget(budgetInput);
-                  setNotice("每日 Token 预算已更新");
+                  setNotice(tr("每日 Token 预算已更新", "Daily token budget updated"));
                   await onRefreshAll();
                 }}
                 className="h-8 px-3 rounded-lg bg-[#3370FF] text-white text-[12px]"
               >
-                保存预算
+                {tr("保存预算", "Save")}
               </button>
               <button
                 onClick={async () => {
                   const res = await api.clearUsage();
-                  setNotice(`已清空 ${res.deleted} 条历史用量记录`);
+                  setNotice(
+                    tr(
+                      `已清空 ${res.deleted} 条历史用量记录`,
+                      `Cleared ${res.deleted} usage records`
+                    )
+                  );
                   await onRefreshAll();
                 }}
                 className="h-8 px-3 rounded-lg bg-white border border-[#DEE0E3] hover:border-[#F54A45] hover:text-[#F54A45] text-[#646A73] text-[12px] inline-flex items-center gap-1"
               >
-                <Trash2 className="w-3.5 h-3.5" /> 清空统计
+                <Trash2 className="w-3.5 h-3.5" /> {tr("清空统计", "Clear")}
               </button>
             </div>
           </div>
@@ -778,43 +873,43 @@ export function SettingsUsageView({
             return (
               <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-[12.5px]">
                 <div className="p-3.5 rounded-xl bg-[#F7F8FA] border border-[#E5E6EB]">
-                  <div className="text-[#646A73]">总调用次数</div>
+                  <div className="text-[#646A73]">{tr("总调用次数", "Total Calls")}</div>
                   <div className="text-[20px] font-semibold text-[#1F2329] mt-1 font-mono">
                     {usage?.totals.calls ?? 0}
                   </div>
                 </div>
                 <div className="p-3.5 rounded-xl bg-[#F7F8FA] border border-[#E5E6EB]">
-                  <div className="text-[#646A73]">今日净消耗 Token</div>
+                  <div className="text-[#646A73]">{tr("今日净消耗 Token", "Today Net Tokens")}</div>
                   <div className="text-[20px] font-semibold text-[#3370FF] mt-1 font-mono">
                     {(usage?.today_tokens ?? 0).toLocaleString()}
                   </div>
                   <div className="text-[11px] text-[#8F959E] mt-0.5 font-mono">
-                    含缓存总计 {(usage?.today_raw_tokens ?? usage?.today_tokens ?? 0).toLocaleString()}
+                    {tr("含缓存总计", "Raw total")} {(usage?.today_raw_tokens ?? usage?.today_tokens ?? 0).toLocaleString()}
                   </div>
                 </div>
                 <div className="p-3.5 rounded-xl bg-[#F0FDF4] border border-[#BBF7D0]">
-                  <div className="text-[#059669]">缓存命中节省 (Cache Read)</div>
+                  <div className="text-[#059669]">{tr("缓存命中节省 (Cache Read)", "Cache Read Saved")}</div>
                   <div className="text-[20px] font-semibold text-[#059669] mt-1 font-mono">
                     {totalCache.toLocaleString()}
                   </div>
                   <div className="text-[11px] text-[#059669]/80 mt-0.5 font-mono">
-                    Prefix 命中率 {cachePct}%
+                    {tr(`Prefix 命中率 ${cachePct}%`, `Prefix hit rate ${cachePct}%`)}
                   </div>
                 </div>
                 <div className="p-3.5 rounded-xl bg-[#F7F8FA] border border-[#E5E6EB]">
-                  <div className="text-[#646A73]">累计净输入 / 输出</div>
+                  <div className="text-[#646A73]">{tr("累计净输入 / 输出", "Total Net In / Out")}</div>
                   <div className="text-[14px] font-semibold text-[#1F2329] mt-2 font-mono">
                     {netIn.toLocaleString()} / {totalOut.toLocaleString()}
                   </div>
                   <div className="text-[11px] text-[#8F959E] mt-0.5 font-mono">
-                    总输入含缓存 {totalIn.toLocaleString()}
+                    {tr("总输入含缓存", "Raw input")} {totalIn.toLocaleString()}
                   </div>
                 </div>
                 <div className="p-3.5 rounded-xl bg-[#F7F8FA] border border-[#E5E6EB]">
-                  <div className="text-[#646A73]">本地 CLI 环境</div>
+                  <div className="text-[#646A73]">{tr("本地 CLI 环境", "Local CLI Runtime")}</div>
                   <div className="text-[12px] text-[#1F2329] mt-1.5 font-mono">
-                    agy: {health?.agy_version || "无"} · codex:{" "}
-                    {health?.codex_version?.replace("codex-cli ", "") || "无"}
+                    agy: {health?.agy_version || tr("无", "N/A")} · codex:{" "}
+                    {health?.codex_version?.replace("codex-cli ", "") || tr("无", "N/A")}
                   </div>
                 </div>
               </div>
@@ -823,15 +918,17 @@ export function SettingsUsageView({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[12.5px]">
             <div className="p-3.5 rounded-xl bg-[#FAFAFB] border border-[#E5E6EB] space-y-1.5">
-              <div className="font-medium text-[#1F2329]">按项目群消耗（净消耗 / 缓存命中）</div>
+              <div className="font-medium text-[#1F2329]">
+                {tr("按项目群消耗（净消耗 / 缓存命中）", "Usage by Channel (Net / Cache Saved)")}
+              </div>
               {(usage?.by_channel || []).map((row) => (
                 <div key={row.channel_id} className="flex justify-between text-[#646A73]">
                   <span>{channelMap.get(row.channel_id)?.name || row.channel_id}</span>
                   <span className="font-mono text-[#1F2329]">
-                    {row.calls} 次 · 净 {(row.net_total_tokens ?? row.est_total_tokens).toLocaleString()} tok
+                    {row.calls} {tr("次", "calls")} · {tr("净", "net")} {(row.net_total_tokens ?? row.est_total_tokens).toLocaleString()} tok
                     {(row.cache_read_tokens ?? 0) > 0 && (
                       <span className="text-[#059669] ml-1.5">
-                        (省 {(row.cache_read_tokens ?? 0).toLocaleString()})
+                        ({tr("省", "saved")} {(row.cache_read_tokens ?? 0).toLocaleString()})
                       </span>
                     )}
                   </span>
@@ -839,15 +936,17 @@ export function SettingsUsageView({
               ))}
             </div>
             <div className="p-3.5 rounded-xl bg-[#FAFAFB] border border-[#E5E6EB] space-y-1.5">
-              <div className="font-medium text-[#1F2329]">按员工消耗（净消耗 / 缓存命中）</div>
+              <div className="font-medium text-[#1F2329]">
+                {tr("按员工消耗（净消耗 / 缓存命中）", "Usage by Agent (Net / Cache Saved)")}
+              </div>
               {(usage?.by_agent || []).map((row) => (
                 <div key={row.agent_id} className="flex justify-between text-[#646A73]">
                   <span>{agentMap.get(row.agent_id)?.name || row.agent_id}</span>
                   <span className="font-mono text-[#1F2329]">
-                    {row.calls} 次 · 净 {(row.net_total_tokens ?? row.est_total_tokens).toLocaleString()} tok
+                    {row.calls} {tr("次", "calls")} · {tr("净", "net")} {(row.net_total_tokens ?? row.est_total_tokens).toLocaleString()} tok
                     {(row.cache_read_tokens ?? 0) > 0 && (
                       <span className="text-[#059669] ml-1.5">
-                        (省 {(row.cache_read_tokens ?? 0).toLocaleString()})
+                        ({tr("省", "saved")} {(row.cache_read_tokens ?? 0).toLocaleString()})
                       </span>
                     )}
                   </span>

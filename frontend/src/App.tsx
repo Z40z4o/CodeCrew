@@ -8,6 +8,7 @@ import { MemoryView } from "./components/MemoryView";
 import { NewAgentModal, NewGroupModal } from "./components/Modals";
 import { SettingsUsageView } from "./components/SettingsUsageView";
 import { TaskBoardView } from "./components/TaskBoardView";
+import { useI18n } from "./i18n";
 import type {
   Agent,
   Channel,
@@ -24,6 +25,9 @@ import type {
 } from "./types";
 
 export default function App() {
+  const { tr } = useI18n();
+  const trRef = useRef(tr);
+  trRef.current = tr;
   const [activeView, setActiveView] = useState<AppView>("messages");
   const [channels, setChannels] = useState<Channel[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -214,7 +218,7 @@ export default function App() {
             setMessages((prev) => prev.filter((m) => m.id !== data.message_id));
           } else if (data.type === "typing" && evCid === curCid) {
             setStreamingMsg(null);
-            setTypingInfo(`${data.agent_name} 正在输入...`);
+            setTypingInfo(trRef.current(`${data.agent_name} 正在输入...`, `${data.agent_name} is typing...`));
           } else if (data.type === "stream_chunk" && evCid === curCid && data.content) {
             setStreamingMsg({
               channelId: evCid,
@@ -296,7 +300,10 @@ export default function App() {
   const handleDeleteChannel = async (id: string) => {
     const ch = channels.find((c) => c.id === id);
     const ok = window.confirm(
-      `确定删除群聊「${ch?.name || id}」吗？\n\n将清空该群消息与任务记录；本地工作区代码文件会保留，不会被删除。`
+      tr(
+        `确定删除群聊「${ch?.name || id}」吗？\n\n将清空该群消息与任务记录；本地工作区代码文件会保留，不会被删除。`,
+        `Delete channel "${ch?.name || id}"?\n\nChannel messages and task records will be cleared; local workspace code files will NOT be deleted.`
+      )
     );
     if (!ok) return;
     await api.deleteChannel(id);
@@ -310,7 +317,10 @@ export default function App() {
   const handleDeleteAgent = async (agentId: string): Promise<boolean> => {
     const ag = agents.find((a) => a.id === agentId);
     const ok = window.confirm(
-      `确定删除员工角色「${ag?.name || agentId}」吗？\n\n将移除其私聊频道、专属记忆、长会话并退出各项目群；本地项目代码不会被删除。`
+      tr(
+        `确定删除员工角色「${ag?.name || agentId}」吗？\n\n将移除其私聊频道、专属记忆、长会话并退出各项目群；本地项目代码不会被删除。`,
+        `Delete AI agent "${ag?.name || agentId}"?\n\nIts DM channel, dedicated memories, and sessions will be removed; local project code will NOT be deleted.`
+      )
     );
     if (!ok) return false;
     await api.deleteAgent(agentId);

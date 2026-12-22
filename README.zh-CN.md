@@ -62,8 +62,9 @@
 | `hub_assign_task` | 向指定角色创建并派发工程任务 |
 | `hub_get_diff` | 读取任务独立分支的 Git Diff 与门禁状态 |
 
-### 5. 真·静默原生 Windows 桌面端
+### 5. 真·静默原生 Windows 桌面端 & 中英文界面一键切换
 - 基于 `pywebview` (`edgechromium`) + PyInstaller 封装单文件无黑框 `.exe`，全链路子进程 `CREATE_NO_WINDOW` 防 CMD 弹窗、独立图标与单实例保护。
+- 内置 **中 / 英文界面一键无缝切换（`EN / 中文`）**，支持自动识别系统语言并本地记忆，方便国内与海外开发者直接使用。
 
 ---
 

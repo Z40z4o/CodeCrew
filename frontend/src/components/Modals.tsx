@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FolderOpen, X } from "lucide-react";
 import { api } from "../api";
+import { useI18n } from "../i18n";
 import type { Agent, EffortType, EngineType, SandboxModeType } from "../types";
 import { AgentAvatar, AVATAR_COLOR_PALETTE, AVATAR_EMOJI_PRESETS } from "./AgentAvatar";
 import {
@@ -35,6 +36,7 @@ export function NewGroupModal({
   onClose,
   onCreate,
 }: NewGroupModalProps) {
+  const { tr } = useI18n();
   const projRoot = defaultProjectsRoot || "workspaces";
   const driveRoot = defaultDriveRoot || "drive-sync";
   const [name, setName] = useState("");
@@ -74,7 +76,7 @@ export function NewGroupModal({
         className="w-full max-w-lg bg-white border border-[#E5E6EB] rounded-2xl p-5 shadow-xl space-y-3.5"
       >
         <div className="flex items-center justify-between">
-          <h3 className="text-[15px] font-semibold text-[#1F2329]">新建项目讨论群</h3>
+          <h3 className="text-[15px] font-semibold text-[#1F2329]">{tr("新建项目讨论群", "New Project Channel")}</h3>
           <button type="button" onClick={onClose} className="text-[#8F959E] hover:text-[#1F2329]">
             <X className="w-4 h-4" />
           </button>
@@ -85,18 +87,18 @@ export function NewGroupModal({
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="群名称，如：02-量化回测平台"
+            placeholder={tr("群名称，如：02-量化回测平台", "Channel name, e.g. ai-workflow-studio")}
             className="w-full bg-[#F5F6F7] border border-[#DEE0E3] focus:border-[#3370FF] focus:bg-white rounded-lg px-3 py-2 text-[#1F2329] outline-none"
           />
           <input
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="项目目标描述"
+            placeholder={tr("项目目标描述", "Project goal / description")}
             className="w-full bg-[#F5F6F7] border border-[#DEE0E3] focus:border-[#3370FF] focus:bg-white rounded-lg px-3 py-2 text-[#1F2329] outline-none"
           />
           <div className="p-3 rounded-xl bg-[#F7F8FA] border border-[#E5E6EB] space-y-2">
             <div className="text-[12px] font-semibold text-[#1F2329]">
-              1. Agent 工作区（写代码与执行环境）
+              {tr("1. Agent 工作区（写代码与执行环境）", "1. Agent Workspace (Coding & Execution)")}
             </div>
             <div className="grid grid-cols-2 gap-2">
               <select
@@ -104,12 +106,12 @@ export function NewGroupModal({
                 onChange={(e) => setSandboxMode(e.target.value as SandboxModeType)}
                 className="bg-white border border-[#DEE0E3] rounded-lg px-2.5 py-1.5 text-[12px] text-[#1F2329]"
               >
-                <option value="local_worktree">本地工作 · Git Worktree</option>
-                <option value="docker_sandbox">Docker 容器沙箱</option>
-                <option value="remote_sandbox">云端工作 · Remote Agent</option>
+                <option value="local_worktree">{tr("本地工作 · Git Worktree", "Local · Git Worktree")}</option>
+                <option value="docker_sandbox">{tr("Docker 容器沙箱", "Docker Sandbox")}</option>
+                <option value="remote_sandbox">{tr("云端工作 · Remote Agent", "Cloud · Remote Agent")}</option>
               </select>
               <label className="flex items-center justify-between bg-white border border-[#DEE0E3] rounded-lg px-2.5 py-1.5 text-[12px] text-[#646A73]">
-                <span>自由讨论上限</span>
+                <span>{tr("自由讨论上限", "Max turns")}</span>
                 <input
                   type="number"
                   min={1}
@@ -124,7 +126,10 @@ export function NewGroupModal({
               <input
                 value={workspacePath}
                 onChange={(e) => setWorkspacePath(e.target.value)}
-                placeholder={`工作目录（留空自动建在 ${projRoot}\\${name.trim() || "<群名>"}）`}
+                placeholder={tr(
+                  `工作目录（留空自动建在 ${projRoot}\\${name.trim() || "<群名>"}）`,
+                  `Workspace path (blank auto-creates ${projRoot}/${name.trim() || "<name>"})`
+                )}
                 className="flex-1 bg-white border border-[#DEE0E3] focus:border-[#3370FF] rounded-lg px-3 py-1.5 text-[#1F2329] font-mono text-[12px] outline-none"
               />
               <button
@@ -134,28 +139,31 @@ export function NewGroupModal({
                   if (res.picked) setWorkspacePath(res.picked);
                 }}
                 className="px-2.5 py-1.5 rounded-lg bg-white border border-[#DEE0E3] hover:border-[#3370FF] hover:text-[#3370FF] text-[#646A73] text-[12px] inline-flex items-center gap-1 shrink-0"
-                title="选择本地文件夹"
+                title={tr("选择本地文件夹", "Select local folder")}
               >
-                <FolderOpen className="w-3.5 h-3.5" /> 浏览
+                <FolderOpen className="w-3.5 h-3.5" /> {tr("浏览", "Browse")}
               </button>
             </div>
           </div>
 
           <div className="p-3 rounded-xl bg-[#F7F8FA] border border-[#E5E6EB] space-y-2">
             <div className="text-[12px] font-semibold text-[#1F2329]">
-              2. 项目成果存放（交付与归档）
+              {tr("2. 项目成果存放（交付与归档）", "2. Deliverables & Archive Storage")}
             </div>
             <input
               value={githubUrl}
               onChange={(e) => setGithubUrl(e.target.value)}
-              placeholder="代码仓库：GitHub URL（可选）"
+              placeholder={tr("代码仓库：GitHub URL（可选）", "Code repository: GitHub URL (optional)")}
               className="w-full bg-white border border-[#DEE0E3] focus:border-[#3370FF] rounded-lg px-3 py-1.5 text-[#1F2329] font-mono text-[12px] outline-none"
             />
             <div className="flex gap-1.5">
               <input
                 value={driveSyncPath}
                 onChange={(e) => setDriveSyncPath(e.target.value)}
-                placeholder={`文档/报告归档目录（留空默认 ${driveRoot}\\${name.trim() || "<群名>"}）`}
+                placeholder={tr(
+                  `文档/报告归档目录（留空默认 ${driveRoot}\\${name.trim() || "<群名>"}）`,
+                  `Docs/report archive folder (blank defaults to ${driveRoot}/${name.trim() || "<name>"})`
+                )}
                 className="flex-1 bg-white border border-[#DEE0E3] focus:border-[#3370FF] rounded-lg px-3 py-1.5 text-[#1F2329] font-mono text-[12px] outline-none"
               />
               <button
@@ -165,15 +173,15 @@ export function NewGroupModal({
                   if (res.picked) setDriveSyncPath(res.picked);
                 }}
                 className="px-2.5 py-1.5 rounded-lg bg-white border border-[#DEE0E3] hover:border-[#3370FF] hover:text-[#3370FF] text-[#646A73] text-[12px] inline-flex items-center gap-1 shrink-0"
-                title="选择本地文件夹"
+                title={tr("选择本地文件夹", "Select local folder")}
               >
-                <FolderOpen className="w-3.5 h-3.5" /> 浏览
+                <FolderOpen className="w-3.5 h-3.5" /> {tr("浏览", "Browse")}
               </button>
             </div>
           </div>
 
           <div>
-            <div className="text-[12px] text-[#646A73] mb-1.5">拉入群成员</div>
+            <div className="text-[12px] text-[#646A73] mb-1.5">{tr("拉入群成员", "Invite Agents")}</div>
             <div className="flex flex-wrap gap-1.5">
               {agents.map((a) => (
                 <button
@@ -199,13 +207,13 @@ export function NewGroupModal({
             onClick={onClose}
             className="px-3.5 py-1.5 rounded-lg border border-[#DEE0E3] text-[#646A73] text-[12.5px] hover:bg-[#F5F6F7]"
           >
-            取消
+            {tr("取消", "Cancel")}
           </button>
           <button
             type="submit"
             className="px-4 py-1.5 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] text-white text-[12.5px] font-medium"
           >
-            创建项目群
+            {tr("创建项目群", "Create Channel")}
           </button>
         </div>
       </form>
@@ -228,6 +236,7 @@ export function NewAgentModal({
   onClose,
   onCreate,
 }: NewAgentModalProps) {
+  const { tr } = useI18n();
   const [name, setName] = useState("");
   const [roleTitle, setRoleTitle] = useState("");
   const [avatarColor, setAvatarColor] = useState(AVATAR_COLOR_PALETTE[0]);
@@ -244,7 +253,7 @@ export function NewAgentModal({
     if (!name.trim() || !systemPrompt.trim()) return;
     await onCreate({
       name: name.trim(),
-      role_title: roleTitle.trim() || "专家助手",
+      role_title: roleTitle.trim() || tr("专家助手", "AI Specialist"),
       avatar_color: avatarColor,
       avatar_url: avatarUrl,
       system_prompt: systemPrompt.trim(),
@@ -266,7 +275,7 @@ export function NewAgentModal({
         className="w-full max-w-lg bg-white border border-[#E5E6EB] rounded-2xl p-5 shadow-xl space-y-3.5"
       >
         <div className="flex items-center justify-between">
-          <h3 className="text-[15px] font-semibold text-[#1F2329]">新增 AI 员工角色</h3>
+          <h3 className="text-[15px] font-semibold text-[#1F2329]">{tr("新增 AI 员工角色", "New AI Agent")}</h3>
           <button type="button" onClick={onClose} className="text-[#8F959E] hover:text-[#1F2329]">
             <X className="w-4 h-4" />
           </button>
@@ -302,7 +311,7 @@ export function NewAgentModal({
                       : "bg-white border-[#DEE0E3] text-[#646A73]"
                   }`}
                 >
-                  文字
+                  {tr("文字", "Text")}
                 </button>
                 {AVATAR_EMOJI_PRESETS.map((em) => {
                   const val = `emoji:${em}`;
@@ -328,13 +337,13 @@ export function NewAgentModal({
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="名称，如：Design-UI专家"
+            placeholder={tr("名称，如：Design-UI专家", "Name, e.g. Architect · Claude")}
             className="w-full bg-[#F5F6F7] border border-[#DEE0E3] focus:border-[#3370FF] focus:bg-white rounded-lg px-3 py-2 text-[#1F2329] outline-none"
           />
           <input
             value={roleTitle}
             onChange={(e) => setRoleTitle(e.target.value)}
-            placeholder="岗位职责，如：前端交互与视觉规范"
+            placeholder={tr("岗位职责，如：前端交互与视觉规范", "Role title, e.g. Frontend & Design Systems")}
             className="w-full bg-[#F5F6F7] border border-[#DEE0E3] focus:border-[#3370FF] focus:bg-white rounded-lg px-3 py-2 text-[#1F2329] outline-none"
           />
           <div className="grid grid-cols-3 gap-2">
@@ -350,7 +359,7 @@ export function NewAgentModal({
               <option value="antigravity">antigravity (agy)</option>
               <option value="codex">codex CLI</option>
               <option value="openai_compat">OpenAI API</option>
-              <option value="mock">Mock 测试</option>
+              <option value="mock">{tr("Mock 测试", "Mock (offline)")}</option>
             </select>
             <ModelSelector
               engine={engine}
@@ -378,7 +387,7 @@ export function NewAgentModal({
             rows={4}
             value={systemPrompt}
             onChange={(e) => setSystemPrompt(e.target.value)}
-            placeholder="System Prompt（角色身份、原则与输出要求）"
+            placeholder={tr("System Prompt（角色身份、原则与输出要求）", "System Prompt (identity, principles & output guidelines)")}
             className="w-full bg-[#F5F6F7] border border-[#DEE0E3] focus:border-[#3370FF] focus:bg-white rounded-lg px-3 py-2 text-[#1F2329] text-[12.5px] outline-none"
           />
           <label className="flex items-center gap-2 text-[12.5px] text-[#1F2329]">
@@ -387,7 +396,7 @@ export function NewAgentModal({
               checked={canExec}
               onChange={(e) => setCanExec(e.target.checked)}
             />
-            允许该角色通过 CLI 执行代码修改任务（Git Worktree）
+            {tr("允许该角色通过 CLI 执行代码修改任务（Git Worktree）", "Allow executing code tasks via CLI (Git Worktree)")}
           </label>
           <label className="flex items-center gap-2 text-[12.5px] text-[#1F2329]">
             <input
@@ -395,7 +404,7 @@ export function NewAgentModal({
               checked={allowSkills}
               onChange={(e) => setAllowSkills(e.target.checked)}
             />
-            允许原生调用本地 agy / codex CLI 的 Skills 与插件
+            {tr("允许原生调用本地 agy / codex CLI 的 Skills 与插件", "Allow native local agy / codex CLI skills & plugins")}
           </label>
         </div>
 
@@ -405,13 +414,13 @@ export function NewAgentModal({
             onClick={onClose}
             className="px-3.5 py-1.5 rounded-lg border border-[#DEE0E3] text-[#646A73] text-[12.5px] hover:bg-[#F5F6F7]"
           >
-            取消
+            {tr("取消", "Cancel")}
           </button>
           <button
             type="submit"
             className="px-4 py-1.5 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] text-white text-[12.5px] font-medium"
           >
-            创建角色
+            {tr("创建角色", "Create Agent")}
           </button>
         </div>
       </form>

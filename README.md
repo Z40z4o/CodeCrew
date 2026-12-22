@@ -21,12 +21,12 @@
 ### Multi-Agent Collaboration Workspace
 Orchestrate Claude, Codex (GPT), and Gemini side by side with persistent CLI sessions, `@mention` parallel replies, live cache-hit token telemetry, pinned contracts, and inline task acceptance cards.
 
-![AI Company Hub — Multi-Agent Chat Workspace](./docs/screenshots/chat-workspace.png)
+![AI Company Hub — Multi-Agent Chat Workspace](./docs/screenshots/chat-workspace-en.png)
 
 ### Engineering Task Board · Git Worktree · Deterministic Quality Gates
 Every code task runs in an isolated Git Worktree branch with DAG dependency auto-chaining, zero-token L1/L2 quality gates, structured handoff packets, `git merge-tree` conflict pre-checks, and one-click merge approval.
 
-![AI Company Hub — Task Board & Quality Gates](./docs/screenshots/task-board-gates.png)
+![AI Company Hub — Task Board & Quality Gates](./docs/screenshots/task-board-gates-en.png)
 
 ---
 
@@ -90,8 +90,9 @@ Expose your live virtual company workspace at `http://127.0.0.1:<port>/mcp` with
 | `hub_assign_task` | Create and dispatch an engineering task to an agent |
 | `hub_get_diff` | Inspect a task's isolated Git Worktree diff and gate status |
 
-### 5. True Silent Windows Desktop App
+### 5. True Silent Windows Desktop App & Bilingual UI (`EN / 中文`)
 - Packaged with `pywebview` (`edgechromium`) + PyInstaller into a single windowless `.exe` (`CREATE_NO_WINDOW` across every backend subprocess — zero flashing CMD windows, custom icon, single-instance lock).
+- Built-in **1-click English / Simplified Chinese (`EN / 中文`) UI switcher** in the navigation rail and Settings, with automatic browser locale detection and `localStorage` persistence.
 
 ---
 
