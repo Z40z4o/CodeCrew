@@ -1,73 +1,141 @@
+<div align="center">
+
 # AI Company Hub
 
-一个本地优先、类飞书界面的 **多 AI 员工虚拟公司协作工作台**。  
-通过统一调度本机 **Codex CLI (`codex`)**、**Antigravity CLI (`agy`)**、**OpenAI 兼容 API** 以及 **MCP 客户端（如 WorkBuddy）**，让你在同一个群聊/私聊桌面应用里统筹多个不同模型的 AI 角色协同讨论、派发工程任务、隔离开发与代码验收。
+**A local-first, Feishu-style desktop hub to orchestrate multiple AI agents — Codex CLI, Antigravity CLI, OpenAI-compatible APIs, and external MCP clients — in one unified engineering workspace.**
 
-## 核心特性
+**English** | [简体中文](./README.zh-CN.md)
 
-- **多群并行 & 角色私聊**：支持项目讨论群、随时中途拉人/移出、自定义头像/角色设定、角色专属记忆与全局老板习惯记忆。
-- **多引擎混合编排**：
-  - 支持 `codex` CLI、`antigravity` (`agy`) CLI、`openai_compat` API、`mock`（离线测试）按角色自由混搭。
-  - 支持 `@成员` 精确点名、多成员并行回复、无 `@` 零 Token 职责路由或独立 Orchestrator 模型调度。
-  - 发言中支持 **排队补发** 与 **打断重发**，报错支持语义归类与 **单角色重试 / 一键切换备用引擎重试**。
-- **深度 Token 成本与上下文治理**：
-  - CLI 原生长会话（`--resume` / `exec resume`）+ 群聊增量差量同步，`chat` 与 `work` 双作用域隔离。
-  - 增量超预算时自动 **保留近期尾部完整 + 压缩中间闲聊并折叠短寒暄**；置顶消息长期保活。
-  - 角色 Prompt / 记忆 / 置顶变更通过复合指纹 `rules_hash` 自动热同步，平时零额外 Token。
-  - Codex 按需关闭重型桌面/Office 插件并优先嗅探工作区 `uploads/`；Claude 5 分钟缓存过期自动轮换；AGY 非 Claude 长会话加锁自动压缩。
-- **工程交付闭环**：
-  - Git Worktree 分支隔离开发 + 持续自主迭代模式 + 零 Token 确定性质量门禁（L1/L2/L3）+ `git merge-tree` 零污染冲突预检 + DAG 依赖自动接力。
-  - 项目活契约 `.hub/SPEC.md`、一键本地网页/3D 预览服（Vite / 独立静态服）、拖拽流式上传文件到 `uploads/`。
-- **内置 `hub-mcp` 服务（`/mcp`）**：
-  - 提供 7 个强类型 MCP 工具（`hub_assign_task`、`hub_read_spec`、`hub_update_spec`、`hub_get_diff`、`hub_list_channels`、`hub_read_messages`、`hub_post_message`），支持 WorkBuddy 等外部 MCP 客户端双向读写群聊。
-- **真·原生 Windows 桌面封装**：基于 `pywebview` + PyInstaller 打包单文件无黑框 `.exe`（全链路 `CREATE_NO_WINDOW` 防 CMD 弹窗、独立图标与单实例保护）。
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11+-3776AB.svg)](https://www.python.org/)
+[![React 19](https://img.shields.io/badge/React-19-61DAFB.svg)](https://react.dev/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
+[![MCP](https://img.shields.io/badge/MCP-7%20Tools-7C3AED.svg)](#built-in-hub-mcp-server)
 
-## 技术栈
+</div>
 
-- **Backend**: Python 3.11+ · FastAPI · SQLite (WAL) · WebSockets · Uvicorn
-- **Frontend**: React 19 · TypeScript · Vite · Tailwind CSS · Lucide Icons
-- **Desktop**: PyWebView (`edgechromium`) · PyInstaller
+---
 
-## 快速开始
+## Preview
 
-### 1. 环境准备
-- Python `3.11+`、Node.js `18+`、Git
-- 按需安装并登录本机 CLI：
-  - `codex` CLI（OpenAI Codex）
-  - `agy` CLI（Antigravity CLI）
-- 如需自定义路径或使用 OpenAI 兼容 API，可复制 `.env.example` 为 `.env` 或设置系统环境变量（所有凭据均仅从环境变量读取，不落盘进源码）。
+### Multi-Agent Collaboration Workspace
+Orchestrate Claude, Codex (GPT), and Gemini side by side with persistent CLI sessions, `@mention` parallel replies, live cache-hit token telemetry, pinned contracts, and inline task acceptance cards.
 
-### 2. 开发模式运行
+![AI Company Hub — Multi-Agent Chat Workspace](./docs/screenshots/chat-workspace.png)
+
+### Engineering Task Board · Git Worktree · Deterministic Quality Gates
+Every code task runs in an isolated Git Worktree branch with DAG dependency auto-chaining, zero-token L1/L2 quality gates, structured handoff packets, `git merge-tree` conflict pre-checks, and one-click merge approval.
+
+![AI Company Hub — Task Board & Quality Gates](./docs/screenshots/task-board-gates.png)
+
+---
+
+## Why AI Company Hub?
+
+Running multiple AI coding CLIs in separate terminal tabs breaks collaboration and burns tokens fast:
+- **Context fragmentation**: Agents cannot see each other's decisions, specs, or review notes.
+- **Runaway token cost**: Naively re-sending full chat history on every turn destroys prompt cache hits and blows rate limits.
+- **Dirty working trees**: Letting multiple agents edit the same branch in parallel causes constant merge conflicts.
+
+**AI Company Hub** turns your local machine into a structured virtual engineering team where every model plays to its strength (e.g., Architect / Full-Stack Engineer / Code Reviewer) under strict token and Git hygiene.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U["Boss / User (PyWebView Desktop or Browser)"] --> UI["React 19 + Vite UI"]
+    UI <-->|"HTTP + WebSocket"| API["FastAPI Orchestrator & SQLite (WAL)"]
+    MCP["External MCP Clients (e.g. WorkBuddy)"] <-->|"/mcp (7 Tools)"| API
+    API --> CTX["Context Engine: Two-Tier Delta Sync + rules_hash + Pinned Context"]
+    CTX --> R1["Codex CLI (exec resume)"]
+    CTX --> R2["Antigravity CLI (agy --resume)"]
+    CTX --> R3["OpenAI-Compatible API / Offline Mock"]
+    R1 & R2 --> WT["Isolated Git Worktrees + L1/L2 Quality Gates + merge-tree Precheck"]
+```
+
+---
+
+## Key Features
+
+### 1. Multi-Engine Orchestration & Group/DM Collaboration
+- Mix `codex` CLI, `antigravity` (`agy`) CLI, `openai_compat` API, and offline `mock` engines freely per agent role.
+- Multi-channel project groups + 1-on-1 DMs, mid-conversation invite/remove, custom avatars, role prompts, per-agent memories, and global user preferences.
+- `@mention` parallel dispatch, zero-token duty routing (or dedicated Orchestrator routing), mid-stream **Queue Follow-up** & **Interrupt/Resend**, and semantic error recovery with **Retry / Switch Fallback Engine**.
+
+### 2. Deep Token & Context Governance
+- **Native Persistent CLI Sessions**: Uses CLI-native resume (`codex exec resume` / `agy --resume`) with separate `chat` and `work` scopes so agents stay hot and retain server-side prompt cache hits.
+- **Two-Tier Incremental Delta Sync**: Always preserves the newest tail messages verbatim; when incremental deltas exceed budget, automatically folds short acknowledgements and compresses older middle chatter.
+- **Pinned Message Persistence**: Pinned decisions stay injected via `[Pinned Context]` across long sessions without re-explaining.
+- **Zero-Overhead `rules_hash` Hot Sync**: Tracks prompt, memory, and pinned-message fingerprints; hot sessions re-inject rule deltas **only when changed** (0 extra tokens on normal turns).
+- **Engine-Specific Cost Guards**: On-demand pruning of heavy desktop plugins for Codex, Claude 5-minute cache expiry session rotation, and worker-locked auto-compaction for long non-Claude sessions.
+
+### 3. Closed-Loop Engineering Delivery
+- **Git Worktree Isolation**: Each task executes on its own branch/worktree without polluting `main`.
+- **Deterministic Quality Gates (L1/L2/L3)**: Zero-token build/lint/test checks with structured handoff packets (`changed_files`, `verification`, `risks`, `next_action`).
+- **Conflict-Free Merge Pre-Check**: Uses `git merge-tree` to detect conflicts before touching your main working tree, plus DAG dependency auto-chaining and autonomous multi-iteration mode.
+- **Living `.hub/SPEC.md` & Local Preview Server**: Built-in project spec editor, one-click local web/3D preview server, and streaming drag-and-drop uploads to `uploads/`.
+
+### 4. Built-in `hub-mcp` Server
+Expose your live virtual company workspace at `http://127.0.0.1:<port>/mcp` with **7 strongly typed MCP tools** so external MCP-capable assistants (such as WorkBuddy or Claude Desktop) can read channels, post updates, edit specs, inspect diffs, and assign tasks:
+
+| Tool | Purpose |
+| --- | --- |
+| `hub_list_channels` | List active project channels and members |
+| `hub_read_messages` | Read recent discussion context from a channel |
+| `hub_post_message` | Post replies or status updates back into group chat |
+| `hub_read_spec` | Read the channel's living `.hub/SPEC.md` contract |
+| `hub_update_spec` | Update `.hub/SPEC.md` after architecture or review changes |
+| `hub_assign_task` | Create and dispatch an engineering task to an agent |
+| `hub_get_diff` | Inspect a task's isolated Git Worktree diff and gate status |
+
+### 5. True Silent Windows Desktop App
+- Packaged with `pywebview` (`edgechromium`) + PyInstaller into a single windowless `.exe` (`CREATE_NO_WINDOW` across every backend subprocess — zero flashing CMD windows, custom icon, single-instance lock).
+
+---
+
+## Quick Start (30 Seconds to First Run)
+
+> **No special CLI required to try it out**: Works immediately with any **OpenAI-compatible API key** or the built-in **offline `mock` engine**; add `codex` CLI and/or `agy` CLI whenever you want native subscription-backed coding agents.
+
+### Prerequisites
+- Python `3.11+`, Node.js `18+`, Git
+- *(Optional)* Copy [`.env.example`](./.env.example) to `.env` to configure `ACH_OPENAI_API_KEY`, custom CLI paths, or storage roots. All credentials are read strictly from environment variables.
+
+### Run in Development Mode
 ```powershell
-# 1) 启动后端（默认 http://127.0.0.1:8000）
+# 1) Start the FastAPI backend (http://127.0.0.1:8000)
 cd backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
-# 2) 启动前端（另一个终端，默认 http://127.0.0.1:5173）
+# 2) Start the React frontend in a second terminal (http://127.0.0.1:5173)
 cd frontend
 npm install
 npm run dev
 ```
 
-### 3. 打包单文件桌面应用（Windows）
+### Build Standalone Windows Desktop App (`.exe`)
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build-desktop.ps1
 ```
-打包产物位于 `dist-exe\AI-Company-Hub.exe`，双击即可运行（默认端口 `18420`，数据存储在本地 `data/` 目录）。
+Output binary: `dist-exe\AI-Company-Hub.exe` (default port `18420`, local SQLite data stored in `data/`).
 
-### 4. 运行自动化测试
+### Run Automated Tests
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe -m pytest tests/test_api.py -v
 ```
 
-## 隐私与安全说明
+---
 
-- 所有聊天记录、角色记忆、附件、日志均仅保存在本地 `data/` 目录（已在 `.gitignore` 中排除）。
-- 本地文件预览接口严格限制在已授权的项目工作区、归档目录与数据目录内，拒绝越权路径访问。
-- 开源仓库不包含任何个人 API Key、Token、Webhook、聊天记录或本机数据。
+## Privacy & Security
+
+- **100% Local Data**: Chat history, SQLite databases, agent memories, uploads, and logs stay strictly inside local `data/` (excluded via `.gitignore`).
+- **Sandboxed File Access**: Local file preview and upload endpoints enforce strict path allowlists limited to authorized workspaces and data directories.
+- **Zero Hardcoded Secrets**: No API keys, tokens, webhooks, or personal data exist anywhere in the repository.
 
 ## License
 
