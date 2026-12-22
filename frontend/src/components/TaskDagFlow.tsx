@@ -152,10 +152,14 @@ export function TaskDagFlow({
         const srcPos = positions.get(depId);
         if (!srcPos || depId === t.id) continue;
         const src = srcPos.task;
-        // Match backend `is_dependency_satisfied`: `done`, or `in_review` with no failing gates (including 0 gates)
+        // Mission / Boss-review tasks require strict `done` upstream completion;
+        // regular manual DAG tasks match `is_dependency_satisfied` (`done`, or `in_review` with passing gates).
+        const strictDoneOnly = Boolean(src.mission_id || t.mission_id || src.requires_boss_review);
         const satisfied =
           src.status === "done" ||
-          (src.status === "in_review" && (src.gate_results || []).every((g) => g.ok));
+          (!strictDoneOnly &&
+            src.status === "in_review" &&
+            (src.gate_results || []).every((g) => g.ok));
         const colSpan = Math.abs(targetPos.col - srcPos.col);
         if (colSpan > 1) hasSkipEdge = true;
         edges.push({

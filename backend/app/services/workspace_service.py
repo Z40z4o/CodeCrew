@@ -334,6 +334,32 @@ def preflight_merge_check(
     }
 
 
+def is_branch_merged_into_main(
+    workspace_path: str,
+    branch_name: str,
+    worktree_path: str = "",
+) -> bool:
+    """Returns True when `branch_name` has no uncommitted worktree edits and is already an ancestor of main."""
+    ws = Path(workspace_path) if workspace_path else None
+    if not ws or not ws.exists() or not (ws / ".git").exists():
+        return False
+    if not branch_name:
+        return False
+    rc_cur, main_branch = _run_git(ws, ["rev-parse", "--abbrev-ref", "HEAD"])
+    if rc_cur != 0 or not main_branch or main_branch == "HEAD":
+        main_branch = "master"
+    if branch_name == main_branch:
+        return True
+    rc_ver, _ = _run_git(ws, ["rev-parse", "--verify", branch_name])
+    if rc_ver != 0:
+        return False
+    wt = Path(worktree_path) if worktree_path else None
+    if wt and wt != ws and wt.exists() and _list_uncommitted_files(wt):
+        return False
+    rc_anc, _ = _run_git(ws, ["merge-base", "--is-ancestor", branch_name, main_branch])
+    return rc_anc == 0
+
+
 def commit_and_merge_worktree(
     workspace_path: str,
     branch_name: str,

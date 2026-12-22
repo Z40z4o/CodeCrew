@@ -241,6 +241,9 @@ export default function App() {
                 ? prev.map((t) => (t.id === data.task.id ? data.task : t))
                 : [data.task, ...prev];
             });
+          } else if (data.type === "task_deleted" && data.task_id && evCid === curCid) {
+            setTasks((prev) => prev.filter((t) => t.id !== data.task_id));
+            setSelectedTaskId((prev) => (prev === data.task_id ? "" : prev));
           } else if (data.type === "task_log" && data.task_id) {
             setLiveLogs((prev) => ({
               ...prev,
@@ -255,6 +258,9 @@ export default function App() {
                 ? prev.map((m) => (m.id === data.mission.id ? data.mission : m))
                 : [data.mission, ...prev];
             });
+            setMissionVersion((v) => v + 1);
+          } else if (data.type === "mission_deleted" && data.mission_id) {
+            setMissions((prev) => prev.filter((m) => m.id !== data.mission_id));
             setMissionVersion((v) => v + 1);
           } else if (data.type === "session_updated" && evCid === curCid && curCid) {
             api.listSessions(curCid).then(setSessions).catch(() => {});

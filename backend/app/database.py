@@ -329,6 +329,12 @@ def init_db(db_path: Path | None = None) -> None:
         _ensure_column(conn, "channel_agent_sessions", "tool_profile", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "channel_agent_sessions", "last_turn_input_tokens", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "channel_agent_sessions", "rules_hash", "TEXT NOT NULL DEFAULT ''")
+        # Create indexes AFTER column migrations so legacy SQLite DBs upgrade cleanly
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_mission_id ON tasks(mission_id)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_mission_checkpoints_mid_status ON mission_checkpoints(mission_id, status)"
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_mission_events_mission_id ON mission_events(mission_id)")
         conn.execute(
             "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('daily_token_budget', '200000')"
         )

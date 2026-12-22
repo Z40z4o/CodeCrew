@@ -210,9 +210,12 @@ def delete_agent_avatar(agent_id: str):
 
 @router.delete("/{agent_id}")
 def delete_agent(agent_id: str):
+    from ..services.chief_of_staff_service import chief_of_staff
+
     dm_id = f"dm-{agent_id}"
     if orchestrator.is_running(dm_id):
         orchestrator.stop_channel(dm_id)
+    chief_of_staff.stop_missions_for_agent(agent_id)
     _remove_avatar_files(agent_id)
     with db_session() as conn:
         res = conn.execute("DELETE FROM agents WHERE id = ?", (agent_id,))

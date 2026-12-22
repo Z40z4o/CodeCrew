@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -130,16 +130,58 @@ export function ChiefOfStaffView({
   const [mEffortPolicy, setMEffortPolicy] = useState<EffortPolicyType>("auto");
   const [mEffortCeiling, setMEffortCeiling] = useState<EffortType>("high");
   const [mManualEffort, setMManualEffort] = useState<EffortType>("medium");
-  const [mMaxReject, setMMaxReject] = useState(2);
+  const [mMaxRejectInput, setMMaxRejectInput] = useState("2");
   const [mAutoHandoff, setMAutoHandoff] = useState(true);
-  const [mTokenBudget, setMTokenBudget] = useState(150000);
+  const [mTokenBudgetInput, setMTokenBudgetInput] = useState("150000");
   const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const detailReqSeqRef = useRef(0);
 
-  // Keep default modal fields fresh when agents/channels load
-  useEffect(() => {
+  const openCreateModal = useCallback(() => {
+    const preferredCh =
+      activeChannel &&
+      activeChannel.type === "group" &&
+      !activeChannel.archived &&
+      Boolean(activeChannel.workspace_path?.trim())
+        ? activeChannel
+        : groupChannels.find((c) => Boolean(c.workspace_path?.trim())) ||
+          (activeChannel && activeChannel.type === "group" && !activeChannel.archived
+            ? activeChannel
+            : groupChannels[0]) ||
+          null;
+    if (preferredCh) {
+      setMChannelId(preferredCh.id);
+      setMCreateNewChannel(false);
+    } else {
+      setMChannelId("");
+      setMCreateNewChannel(true);
+    }
     if (!mChiefId && defaultChiefId) setMChiefId(defaultChiefId);
     if (mMemberIds.length === 0 && agents.length > 0) setMMemberIds(agents.map((a) => a.id));
-    if (!mChannelId && groupChannels[0]) setMChannelId(groupChannels[0].id);
+    setCreateError(null);
+    setShowCreate(true);
+  }, [activeChannel, agents, defaultChiefId, groupChannels, mChiefId, mMemberIds.length]);
+
+  useEffect(() => {
+    if (!showCreate) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowCreate(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showCreate]);
+
+  // Keep default modal fields fresh when agents/channels load or get deleted
+  useEffect(() => {
+    if ((!mChiefId || !agents.some((a) => a.id === mChiefId)) && defaultChiefId) {
+      setMChiefId(defaultChiefId);
+    }
+    if (mMemberIds.length === 0 && agents.length > 0) setMMemberIds(agents.map((a) => a.id));
+    if (mChannelId && !groupChannels.some((c) => c.id === mChannelId)) {
+      setMChannelId(groupChannels[0]?.id || "");
+    } else if (!mChannelId && groupChannels[0]) {
+      setMChannelId(groupChannels[0].id);
+    }
   }, [agents, defaultChiefId, groupChannels, mChiefId, mChannelId, mMemberIds.length]);
 
   useEffect(() => {
@@ -154,18 +196,24 @@ export function ChiefOfStaffView({
   }, [missions, selectedId]);
 
   const loadDetail = useCallback(async (mid: string) => {
+    const seq = ++detailReqSeqRef.current;
     if (!mid) {
       setDetail(null);
+      setLoadingDetail(false);
       return;
     }
     setLoadingDetail(true);
     try {
       const d = await api.getMission(mid);
-      setDetail(d);
+      if (detailReqSeqRef.current === seq) {
+        setDetail(d);
+      }
     } catch {
-      // ignore if deleted
+      // ignore if deleted or superseded
     } finally {
-      setLoadingDetail(false);
+      if (detailReqSeqRef.current === seq) {
+        setLoadingDetail(false);
+      }
     }
   }, []);
 
@@ -181,7 +229,16 @@ export function ChiefOfStaffView({
   const handleCreateMission = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!mTitle.trim() || !mGoal.trim() || creating) return;
+    const parsedMaxReject = Number.parseInt(mMaxRejectInput, 10);
+    const safeMaxReject = Number.isNaN(parsedMaxReject)
+      ? 2
+      : Math.max(0, Math.min(6, parsedMaxReject));
+    const parsedBudget = Number.parseInt(mTokenBudgetInput, 10);
+    const safeBudget = Number.isNaN(parsedBudget)
+      ? 150000
+      : Math.max(5000, Math.min(20000000, parsedBudget));
     setCreating(true);
+    setCreateError(null);
     try {
       const created = await api.createMission({
         title: mTitle.trim(),
@@ -195,9 +252,9 @@ export function ChiefOfStaffView({
         effort_policy: mEffortPolicy,
         effort_ceiling: mEffortCeiling,
         manual_effort: mManualEffort,
-        max_reject_per_task: mMaxReject,
+        max_reject_per_task: safeMaxReject,
         auto_handoff: mAutoHandoff,
-        token_budget: mTokenBudget,
+        token_budget: safeBudget,
         auto_start: true,
       });
       setShowCreate(false);
@@ -214,7 +271,9 @@ export function ChiefOfStaffView({
       );
       await onRefreshAll();
     } catch (err) {
-      setNotice(tr(`立项失败：${String(err)}`, `Failed to launch mission: ${String(err)}`));
+      const msg = tr(`立项失败：${String(err)}`, `Failed to launch mission: ${String(err)}`);
+      setCreateError(msg);
+      setNotice(msg);
     } finally {
       setCreating(false);
     }
@@ -241,6 +300,7 @@ export function ChiefOfStaffView({
       await onRefreshAll();
     } catch (err) {
       setNotice(tr(`拍板失败：${String(err)}`, `Failed to resolve checkpoint: ${String(err)}`));
+      await loadDetail(detail.id);
     } finally {
       setResolvingCpId(null);
     }
@@ -272,6 +332,27 @@ export function ChiefOfStaffView({
     () => (detail?.checkpoints || []).filter((c) => c.status === "pending"),
     [detail?.checkpoints]
   );
+  const hasBlockingMissionCp = useMemo(
+    () => pendingCheckpoints.some((c) => c.blocking && !c.task_id),
+    [pendingCheckpoints]
+  );
+
+  const handleGovernanceUpdate = async (
+    patch: Parameters<typeof api.updateMission>[1],
+    successMsg?: string
+  ) => {
+    if (!detail || busyAction) return;
+    setBusyAction(true);
+    try {
+      const upd = await api.updateMission(detail.id, patch);
+      setDetail(upd);
+      if (successMsg) setNotice(successMsg);
+    } catch (err) {
+      setNotice(tr(`更新治理策略失败：${String(err)}`, `Failed to update governance: ${String(err)}`));
+    } finally {
+      setBusyAction(false);
+    }
+  };
 
   const tokenPct = detail
     ? Math.min(100, Math.round((detail.tokens_used / Math.max(1, detail.token_budget)) * 100))
@@ -299,7 +380,7 @@ export function ChiefOfStaffView({
             <button
               type="button"
               data-testid="new-mission-btn"
-              onClick={() => setShowCreate(true)}
+              onClick={openCreateModal}
               className="h-7 px-2.5 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] text-white text-[12px] font-medium inline-flex items-center gap-1 shrink-0"
             >
               <Plus className="w-3.5 h-3.5" /> {tr("新目标", "New")}
@@ -322,7 +403,7 @@ export function ChiefOfStaffView({
               </p>
               <button
                 type="button"
-                onClick={() => setShowCreate(true)}
+                onClick={openCreateModal}
                 className="h-8 px-3.5 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] text-white text-[12px] font-medium inline-flex items-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" /> {tr("发起首个托管目标", "Launch First Mission")}
@@ -364,8 +445,12 @@ export function ChiefOfStaffView({
                             )
                           )
                             return;
-                          await api.deleteMission(m.id);
-                          await onRefreshAll();
+                          try {
+                            await api.deleteMission(m.id);
+                            await onRefreshAll();
+                          } catch (err) {
+                            setNotice(tr(`删除失败：${String(err)}`, `Delete failed: ${String(err)}`));
+                          }
                         }}
                         className="hidden group-hover:inline-flex p-0.5 text-[#8F959E] hover:text-[#F54A45]"
                       >
@@ -477,8 +562,14 @@ export function ChiefOfStaffView({
 
                 {/* Live Control Buttons */}
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {hasBlockingMissionCp && detail.status === "waiting_boss" && (
+                    <span className="h-8 px-2.5 rounded-lg bg-[#FFF7E6] border border-[#F59E0B]/40 text-[#B45309] text-[11.5px] font-medium inline-flex items-center gap-1">
+                      <ShieldAlert className="w-3.5 h-3.5" />
+                      {tr("请先在下方确认拍板", "Resolve checkpoint below")}
+                    </span>
+                  )}
                   {(detail.status === "paused" ||
-                    detail.status === "waiting_boss" ||
+                    (detail.status === "waiting_boss" && !hasBlockingMissionCp) ||
                     detail.status === "failed" ||
                     detail.status === "stopped") && (
                     <button
@@ -491,7 +582,7 @@ export function ChiefOfStaffView({
                           setDetail(upd);
                           await onRefreshAll();
                         } catch (err) {
-                          setNotice(String(err));
+                          setNotice(tr(`恢复执行失败：${String(err)}`, `Resume failed: ${String(err)}`));
                         } finally {
                           setBusyAction(false);
                         }
@@ -511,11 +602,13 @@ export function ChiefOfStaffView({
                           const upd = await api.pauseMission(detail.id);
                           setDetail(upd);
                           await onRefreshAll();
+                        } catch (err) {
+                          setNotice(tr(`暂停失败：${String(err)}`, `Pause failed: ${String(err)}`));
                         } finally {
                           setBusyAction(false);
                         }
                       }}
-                      className="h-8 px-3 rounded-lg bg-[#FFF7E6] hover:bg-[#FEF3C7] text-[#B45309] text-[12px] font-medium inline-flex items-center gap-1"
+                      className="h-8 px-3 rounded-lg bg-[#FFF7E6] hover:bg-[#FEF3C7] disabled:opacity-40 text-[#B45309] text-[12px] font-medium inline-flex items-center gap-1"
                     >
                       <Pause className="w-3.5 h-3.5" /> {tr("暂停", "Pause")}
                     </button>
@@ -530,11 +623,13 @@ export function ChiefOfStaffView({
                           const upd = await api.stopMission(detail.id);
                           setDetail(upd);
                           await onRefreshAll();
+                        } catch (err) {
+                          setNotice(tr(`中止失败：${String(err)}`, `Stop failed: ${String(err)}`));
                         } finally {
                           setBusyAction(false);
                         }
                       }}
-                      className="h-8 px-2.5 rounded-lg bg-[#FEECEB] hover:bg-[#FDD8D6] text-[#F54A45] text-[12px] font-medium inline-flex items-center gap-1"
+                      className="h-8 px-2.5 rounded-lg bg-[#FEECEB] hover:bg-[#FDD8D6] disabled:opacity-40 text-[#F54A45] text-[12px] font-medium inline-flex items-center gap-1"
                     >
                       <Square className="w-3 h-3 fill-current" /> {tr("中止", "Stop")}
                     </button>
@@ -548,11 +643,13 @@ export function ChiefOfStaffView({
                         const upd = await api.refreshMissionDigest(detail.id);
                         setDetail(upd);
                         setNotice(tr("1 分钟高管简报已刷新", "Executive Digest refreshed"));
+                      } catch (err) {
+                        setNotice(tr(`刷新简报失败：${String(err)}`, `Digest refresh failed: ${String(err)}`));
                       } finally {
                         setBusyAction(false);
                       }
                     }}
-                    className="h-8 px-2.5 rounded-lg bg-[#F5F6F7] hover:bg-[#EBEDF0] text-[#1F2329] text-[12px] inline-flex items-center gap-1"
+                    className="h-8 px-2.5 rounded-lg bg-[#F5F6F7] hover:bg-[#EBEDF0] disabled:opacity-40 text-[#1F2329] text-[12px] inline-flex items-center gap-1"
                   >
                     <RefreshCw className="w-3.5 h-3.5" /> {tr("刷新简报", "Digest")}
                   </button>
@@ -574,44 +671,44 @@ export function ChiefOfStaffView({
                     {tr("治理策略：", "Governance:")}
                   </span>
                   <select
+                    disabled={busyAction}
                     value={detail.autonomy_level}
-                    onChange={async (e) => {
-                      const upd = await api.updateMission(detail.id, {
-                        autonomy_level: e.target.value as AutonomyLevelType,
-                      });
-                      setDetail(upd);
-                      setNotice(tr("已更新自主度等级", "Autonomy tier updated"));
-                    }}
-                    className="h-7 px-2 rounded-md bg-[#F5F6F7] border border-[#DEE0E3] text-[11.5px]"
+                    onChange={(e) =>
+                      handleGovernanceUpdate(
+                        { autonomy_level: e.target.value as AutonomyLevelType },
+                        tr("已更新自主度等级", "Autonomy tier updated")
+                      )
+                    }
+                    className="h-7 px-2 rounded-md bg-[#F5F6F7] border border-[#DEE0E3] disabled:opacity-50 text-[11.5px]"
                   >
                     <option value="strict">{tr("步步汇报 (Strict)", "Strict (Approve Every Step)")}</option>
                     <option value="balanced">{tr("里程碑拍板 (Balanced)", "Balanced (Milestones)")}</option>
                     <option value="autonomous">{tr("全自动冲刺 (Autonomous)", "Autonomous Sprint")}</option>
                   </select>
                   <select
+                    disabled={busyAction}
                     value={detail.effort_policy}
-                    onChange={async (e) => {
-                      const upd = await api.updateMission(detail.id, {
+                    onChange={(e) =>
+                      handleGovernanceUpdate({
                         effort_policy: e.target.value as EffortPolicyType,
-                      });
-                      setDetail(upd);
-                    }}
-                    className="h-7 px-2 rounded-md bg-[#F5F6F7] border border-[#DEE0E3] text-[11.5px]"
+                      })
+                    }
+                    className="h-7 px-2 rounded-md bg-[#F5F6F7] border border-[#DEE0E3] disabled:opacity-50 text-[11.5px]"
                   >
                     <option value="auto">{tr("智能调强度", "Smart Effort")}</option>
                     <option value="manual">{tr("手动锁强度", "Manual Fixed")}</option>
                   </select>
                   {detail.effort_policy === "auto" ? (
                     <select
+                      disabled={busyAction}
                       value={detail.effort_ceiling}
-                      onChange={async (e) => {
-                        const upd = await api.updateMission(detail.id, {
+                      onChange={(e) =>
+                        handleGovernanceUpdate({
                           effort_ceiling: e.target.value as EffortType,
-                        });
-                        setDetail(upd);
-                      }}
+                        })
+                      }
                       title={tr("自动调强度上限（防烧额度）", "Smart effort ceiling")}
-                      className="h-7 px-2 rounded-md bg-[#EBF2FF] border border-[#3370FF]/30 text-[#3370FF] text-[11.5px] font-medium"
+                      className="h-7 px-2 rounded-md bg-[#EBF2FF] border border-[#3370FF]/30 disabled:opacity-50 text-[#3370FF] text-[11.5px] font-medium"
                     >
                       {EFFORT_OPTIONS.map((lv) => (
                         <option key={lv} value={lv}>
@@ -621,14 +718,14 @@ export function ChiefOfStaffView({
                     </select>
                   ) : (
                     <select
+                      disabled={busyAction}
                       value={detail.manual_effort}
-                      onChange={async (e) => {
-                        const upd = await api.updateMission(detail.id, {
+                      onChange={(e) =>
+                        handleGovernanceUpdate({
                           manual_effort: e.target.value as EffortType,
-                        });
-                        setDetail(upd);
-                      }}
-                      className="h-7 px-2 rounded-md bg-[#EBF2FF] border border-[#3370FF]/30 text-[#3370FF] text-[11.5px] font-medium"
+                        })
+                      }
+                      className="h-7 px-2 rounded-md bg-[#EBF2FF] border border-[#3370FF]/30 disabled:opacity-50 text-[#3370FF] text-[11.5px] font-medium"
                     >
                       {EFFORT_OPTIONS.map((lv) => (
                         <option key={lv} value={lv}>
@@ -666,33 +763,40 @@ export function ChiefOfStaffView({
                 </div>
               </div>
 
-              {/* Mid-Flight Pivot / Change Triage Input */}
-              {detail.status !== "completed" && (
-                <form
-                  onSubmit={handlePivot}
-                  className="pt-2 border-t border-[#F0F1F5] flex items-center gap-2"
+              {/* Mid-Flight Pivot / Follow-Up Change Triage Input */}
+              <form
+                onSubmit={handlePivot}
+                className="pt-2 border-t border-[#F0F1F5] flex items-center gap-2"
+              >
+                <input
+                  value={pivotText}
+                  onChange={(e) => setPivotText(e.target.value)}
+                  placeholder={
+                    detail.status === "completed"
+                      ? tr(
+                          "追加后续需求：例如「在现有成果基础上再补一个 Excel 导出和深色主题」...",
+                          "Add follow-up scope: e.g. 'Also export Excel reports and add a dark-mode toggle'..."
+                        )
+                      : tr(
+                          "中途改需求 / 加要求：例如「把导出的报表改成支持 Excel，并补一个深色主题切换」...",
+                          "Mid-flight change / pivot: e.g. 'Also export Excel reports and add a dark-mode toggle'..."
+                        )
+                  }
+                  className="flex-1 h-8 px-3 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] focus:border-[#3370FF] focus:bg-white text-[12px] outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!pivotText.trim() || pivoting}
+                  className="h-8 px-3 rounded-lg bg-[#1F2329] hover:bg-[#374151] disabled:opacity-40 text-white text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0"
                 >
-                  <input
-                    value={pivotText}
-                    onChange={(e) => setPivotText(e.target.value)}
-                    placeholder={tr(
-                      "中途改需求 / 加要求：例如「把导出的报表改成支持 Excel，并补一个深色主题切换」...",
-                      "Mid-flight change / pivot: e.g. 'Also export Excel reports and add a dark-mode toggle'..."
-                    )}
-                    className="flex-1 h-8 px-3 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] focus:border-[#3370FF] focus:bg-white text-[12px] outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!pivotText.trim() || pivoting}
-                    className="h-8 px-3 rounded-lg bg-[#1F2329] hover:bg-[#374151] disabled:opacity-40 text-white text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0"
-                  >
-                    <Send className="w-3 h-3" />
-                    {pivoting
-                      ? tr("总控评估中...", "Triaging...")
-                      : tr("中途改需求", "Apply Pivot")}
-                  </button>
-                </form>
-              )}
+                  <Send className="w-3 h-3" />
+                  {pivoting
+                    ? tr("总控评估中...", "Triaging...")
+                    : detail.status === "completed"
+                    ? tr("追加后续需求", "Add Follow-up")
+                    : tr("中途改需求", "Apply Pivot")}
+                </button>
+              </form>
             </section>
 
             {/* Pending Boss Checkpoints (Option-based Action Cards with Preference Memory) */}
@@ -949,7 +1053,12 @@ export function ChiefOfStaffView({
 
       {/* New Chief of Staff Mission Modal */}
       {showCreate && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowCreate(false);
+          }}
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4"
+        >
           <form
             onSubmit={handleCreateMission}
             className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-white border border-[#E5E6EB] rounded-2xl p-5 shadow-2xl space-y-4"
@@ -1040,17 +1149,26 @@ export function ChiefOfStaffView({
                   {!mCreateNewChannel ? (
                     <label className="space-y-1">
                       <span className="text-[11px] text-[#646A73]">{tr("目标项目群", "Target Channel")}</span>
-                      <select
-                        value={mChannelId}
-                        onChange={(e) => setMChannelId(e.target.value)}
-                        className="w-full h-8 px-2 rounded-lg bg-white border border-[#DEE0E3]"
-                      >
-                        {groupChannels.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            #{c.name}
-                          </option>
-                        ))}
-                      </select>
+                      {groupChannels.length > 0 ? (
+                        <select
+                          value={mChannelId}
+                          onChange={(e) => setMChannelId(e.target.value)}
+                          className="w-full h-8 px-2 rounded-lg bg-white border border-[#DEE0E3]"
+                        >
+                          {groupChannels.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              #{c.name}
+                              {!c.workspace_path?.trim()
+                                ? tr("（未绑工作区）", " (no workspace)")
+                                : ""}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div className="h-8 px-2.5 rounded-lg bg-white border border-[#DEE0E3] text-[#8F959E] text-[11.5px] flex items-center">
+                          {tr("暂无可用群，提交时将自动拉新群", "No existing channels — will spin up a new one")}
+                        </div>
+                      )}
                     </label>
                   ) : (
                     <label className="space-y-1">
@@ -1193,8 +1311,12 @@ export function ChiefOfStaffView({
                     type="number"
                     min={0}
                     max={6}
-                    value={mMaxReject}
-                    onChange={(e) => setMMaxReject(Math.max(0, Math.min(6, Number(e.target.value) || 2)))}
+                    value={mMaxRejectInput}
+                    onChange={(e) => setMMaxRejectInput(e.target.value)}
+                    onBlur={() => {
+                      const n = Number.parseInt(mMaxRejectInput, 10);
+                      setMMaxRejectInput(String(Number.isNaN(n) ? 2 : Math.max(0, Math.min(6, n))));
+                    }}
                     className="w-full h-8 px-2 rounded-lg bg-white border border-[#DEE0E3] font-mono text-[12px]"
                   />
                 </label>
@@ -1203,9 +1325,16 @@ export function ChiefOfStaffView({
                   <input
                     type="number"
                     min={5000}
-                    step={10000}
-                    value={mTokenBudget}
-                    onChange={(e) => setMTokenBudget(Math.max(5000, Number(e.target.value) || 150000))}
+                    max={20000000}
+                    step={1}
+                    value={mTokenBudgetInput}
+                    onChange={(e) => setMTokenBudgetInput(e.target.value)}
+                    onBlur={() => {
+                      const n = Number.parseInt(mTokenBudgetInput, 10);
+                      setMTokenBudgetInput(
+                        String(Number.isNaN(n) ? 150000 : Math.max(5000, Math.min(20000000, n)))
+                      );
+                    }}
                     className="w-full h-8 px-2 rounded-lg bg-white border border-[#DEE0E3] font-mono text-[12px]"
                   />
                 </label>
@@ -1223,6 +1352,13 @@ export function ChiefOfStaffView({
                 </label>
               </div>
             </div>
+
+            {createError && (
+              <div className="px-3 py-2 rounded-lg bg-[#FEECEB] border border-[#F54A45]/30 text-[#D92D20] text-[12px] flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span className="break-words">{createError}</span>
+              </div>
+            )}
 
             <div className="flex justify-end gap-2 pt-2 border-t border-[#F0F1F5]">
               <button

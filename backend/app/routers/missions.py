@@ -54,6 +54,10 @@ async def resume_mission(mission_id: str, sync: bool = False):
         raise HTTPException(404, "Mission not found")
     if chief_of_staff.is_mission_running(mission_id):
         raise HTTPException(409, "该托管任务正在运行中")
+    if detail["status"] == "completed":
+        raise HTTPException(409, "该托管目标已完成验收；如需追加需求请使用「中途改需求」")
+    if any(c["status"] == "pending" and c["blocking"] and not c["task_id"] for c in detail["checkpoints"]):
+        raise HTTPException(409, "存在待老板拍板的阻塞节点，请先在下方确认拍板后再继续")
     with db_session() as conn:
         conn.execute(
             """
@@ -104,8 +108,14 @@ async def resolve_checkpoint(
         detail = await chief_of_staff.resolve_checkpoint(mission_id, checkpoint_id, body, sync=sync)
         return MissionDetailOut(**detail)
     except ValueError as exc:
-        code = 409 if "已处理" in str(exc) else 404
-        raise HTTPException(code, str(exc))
+        msg = str(exc)
+        if any(k in msg for k in ("已处理", "冲突", "合并", "已中止")):
+            code = 409
+        elif any(k in msg for k in ("无效", "不支持")):
+            code = 400
+        else:
+            code = 404
+        raise HTTPException(code, msg)
 
 
 @router.post("/{mission_id}/pivot", response_model=MissionDetailOut)
@@ -138,4 +148,5 @@ async def delete_mission(mission_id: str):
     with db_session() as conn:
         conn.execute("UPDATE tasks SET mission_id = '' WHERE mission_id = ?", (mission_id,))
         conn.execute("DELETE FROM missions WHERE id = ?", (mission_id,))
+    await chief_of_staff.emit_mission_deleted(detail["channel_id"], mission_id)
     return {"deleted": mission_id}

@@ -2819,6 +2819,497 @@ def test_phase2_chief_auto_handoff_pivot_strict_and_breakers(client: TestClient,
     assert any(c["kind"] == "plan_approval" and c["status"] == "pending" for c in m_strict["checkpoints"])
 
 
+def test_phase2_cr_p0_deps_fail_closed_pause_and_merge_conflicts(client: TestClient, tmp_path: Path):
+    import asyncio
+    import json as _json
+    import subprocess
+    from app.database import db_session
+    from app.services.chief_of_staff_service import chief_of_staff as _cos
+    from app.services.runners import set_mock_runner
+    from app.services.runners.base import AgentRunner, RunnerRequest, RunnerResult
+
+    for aid in ("pm", "coder", "qa"):
+        client.patch(f"/api/agents/{aid}", json={"engine": "mock"})
+
+    # 1. Unbound channel without workspace_path must be rejected immediately (HTTP 400)
+    ch_no_ws = client.post(
+        "/api/channels",
+        json={"name": "无目录群", "workspace_path": "", "member_agent_ids": ["pm", "coder"]},
+    ).json()
+    with db_session() as conn:
+        conn.execute("UPDATE channels SET workspace_path = '' WHERE id = ?", (ch_no_ws["id"],))
+    r_no_ws = client.post(
+        "/api/missions?sync=true",
+        json={
+            "title": "无目录测试",
+            "goal": "应当直接拦截",
+            "chief_agent_id": "pm",
+            "channel_id": ch_no_ws["id"],
+            "auto_start": True,
+        },
+    )
+    assert r_no_ws.status_code == 400
+    assert "workspace_path" in r_no_ws.json()["detail"]
+
+    # 2. Out-of-order DAG deps + strict `done` upstream gate + fail-closed Chief review + retry_review
+    ws_dir = tmp_path / "cr_p0_ws"
+    ch = client.post(
+        "/api/channels",
+        json={
+            "name": "CR-P0-总控回归群",
+            "workspace_path": str(ws_dir),
+            "member_agent_ids": ["pm", "coder", "qa"],
+        },
+    ).json()
+    state = {"t1_runs": 0, "t2_runs": 0, "t2_reviews": 0}
+
+    class DepsAndFailClosedRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            if "需要将老板目标拆解" in req.prompt:
+                # Deliberately put t2 BEFORE t1 to test 2-pass out-of-order dependency wiring!
+                plan = {
+                    "summary": "测试逆序依赖与失败封闭审查",
+                    "tasks": [
+                        {
+                            "key": "t2",
+                            "title": "下游集成",
+                            "description": "必须等上游审批完成才能执行",
+                            "assigned_to": "qa",
+                            "depends_on_keys": ["t1"],
+                            "effort": "low",
+                            "requires_boss_review": False,
+                        },
+                        {
+                            "key": "t1",
+                            "title": "上游基础库",
+                            "description": "需要老板拍板验收",
+                            "assigned_to": "coder",
+                            "depends_on_keys": [],
+                            "effort": "low",
+                            "requires_boss_review": True,
+                        },
+                    ],
+                }
+                return RunnerResult(ok=True, output=_json.dumps(plan, ensure_ascii=False), engine="mock")
+
+            if "严格审查子任务交付成果" in req.prompt:
+                state["t2_reviews"] += 1
+                if state["t2_reviews"] == 1:
+                    # Simulate CLI timeout / failure — MUST fail-closed, NOT rubber-stamp approve!
+                    return RunnerResult(ok=False, output="", error="simulated chief timeout", engine="mock")
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps({"verdict": "approve", "summary": "重试审查通过"}, ensure_ascii=False),
+                    engine="mock",
+                )
+
+            if "标题: 上游基础库" in req.prompt:
+                state["t1_runs"] += 1
+                if req.workdir:
+                    (Path(req.workdir) / "shared.txt").write_text("from-t1\n", encoding="utf-8")
+                return RunnerResult(ok=True, output="t1 done", engine="mock")
+
+            state["t2_runs"] += 1
+            if req.workdir:
+                (Path(req.workdir) / "downstream.txt").write_text("from-t2\n", encoding="utf-8")
+            return RunnerResult(ok=True, output="t2 done", engine="mock")
+
+    set_mock_runner(DepsAndFailClosedRunner())
+    r_m = client.post(
+        "/api/missions?sync=true",
+        json={
+            "title": "依赖阻断与审查防漏",
+            "goal": "验证上游未拍板下游绝不抢跑",
+            "chief_agent_id": "pm",
+            "channel_id": ch["id"],
+            "autonomy_level": "balanced",
+            "auto_start": True,
+        },
+    )
+    assert r_m.status_code == 200
+    m = r_m.json()
+    t1 = next(t for t in m["tasks"] if t["title"] == "上游基础库")
+    t2 = next(t for t in m["tasks"] if t["title"] == "下游集成")
+    # Out-of-order depends_on_keys must have wired t2 -> [t1.id]
+    assert t2["depends_on"] == [t1["id"]]
+    # t1 is in_review waiting on Boss; t2 MUST NOT have started!
+    assert t1["status"] == "in_review"
+    assert t2["status"] == "todo"
+    assert state["t1_runs"] == 1
+    assert state["t2_runs"] == 0
+
+    # Create a real git conflict on `main` touching `shared.txt`, then test `approve_merge` rejects with 409!
+    (ws_dir / "shared.txt").write_text("conflicting-main-content\n", encoding="utf-8")
+    subprocess.run(["git", "add", "shared.txt"], cwd=str(ws_dir), check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-m", "conflict on main"],
+        cwd=str(ws_dir),
+        check=True,
+        capture_output=True,
+    )
+    cp_t1 = next(c for c in m["checkpoints"] if c["status"] == "pending" and c["task_id"] == t1["id"])
+    r_bad_opt = client.post(
+        f"/api/missions/{m['id']}/checkpoints/{cp_t1['id']}/resolve?sync=true",
+        json={"selected_option_id": "nonexistent_option"},
+    )
+    assert r_bad_opt.status_code == 400
+
+    r_conflict = client.post(
+        f"/api/missions/{m['id']}/checkpoints/{cp_t1['id']}/resolve?sync=true",
+        json={"selected_option_id": "approve_merge"},
+    )
+    assert r_conflict.status_code == 409
+    # Checkpoint MUST remain pending and task MUST remain in_review (never silently marked done!)
+    m_after_conflict = client.get(f"/api/missions/{m['id']}").json()
+    assert any(c["id"] == cp_t1["id"] and c["status"] == "pending" for c in m_after_conflict["checkpoints"])
+    assert next(t for t in m_after_conflict["tasks"] if t["id"] == t1["id"])["status"] == "in_review"
+
+    # Now Boss chooses `approve` (without merge) -> unlocks t2 -> t2 runs -> Chief review FAILS -> fail-closed checkpoint!
+    r_approve_t1 = client.post(
+        f"/api/missions/{m['id']}/checkpoints/{cp_t1['id']}/resolve?sync=true",
+        json={"selected_option_id": "approve"},
+    )
+    assert r_approve_t1.status_code == 200
+    m_t2_fail = r_approve_t1.json()
+    assert state["t2_runs"] == 1
+    assert next(t for t in m_t2_fail["tasks"] if t["id"] == t2["id"])["status"] == "in_review"
+    cp_review_fail = next(
+        c for c in m_t2_fail["checkpoints"] if c["status"] == "pending" and c["task_id"] == t2["id"]
+    )
+    assert cp_review_fail["kind"] == "decision"
+    assert any(o["id"] == "retry_review" for o in cp_review_fail["options"])
+
+    # Boss picks `retry_review` -> re-runs Chief review ONLY (t2_runs stays 1!) -> passes -> raises final_delivery
+    r_retry_rev = client.post(
+        f"/api/missions/{m['id']}/checkpoints/{cp_review_fail['id']}/resolve?sync=true",
+        json={"selected_option_id": "retry_review"},
+    )
+    assert r_retry_rev.status_code == 200
+    assert state["t2_runs"] == 1
+    assert state["t2_reviews"] == 2
+    m_final = r_retry_rev.json()
+    assert m_final["status"] == "waiting_boss"
+    assert m_final["tasks_done"] == 2
+
+    # Resume while blocking `final_delivery` checkpoint is pending must return 409
+    r_res_blocked = client.post(f"/api/missions/{m['id']}/resume?sync=true")
+    assert r_res_blocked.status_code == 409
+
+    # Final delivery `approve_merge_all` must ALSO reject 409 because t1 conflicts, keeping mission NOT completed!
+    cp_final = next(c for c in m_final["checkpoints"] if c["status"] == "pending" and c["kind"] == "final_delivery")
+    r_merge_all_fail = client.post(
+        f"/api/missions/{m['id']}/checkpoints/{cp_final['id']}/resolve?sync=true",
+        json={"selected_option_id": "approve_merge_all"},
+    )
+    assert r_merge_all_fail.status_code == 409
+    m_still_wait = client.get(f"/api/missions/{m['id']}").json()
+    assert m_still_wait["status"] == "waiting_boss"
+    assert any(c["id"] == cp_final["id"] and c["status"] == "pending" for c in m_still_wait["checkpoints"])
+
+    # Boss picks `complete_no_merge` -> mission completes, and subsequent `/resume` returns 409
+    r_done = client.post(
+        f"/api/missions/{m['id']}/checkpoints/{cp_final['id']}/resolve?sync=true",
+        json={"selected_option_id": "complete_no_merge"},
+    )
+    assert r_done.status_code == 200
+    assert r_done.json()["status"] == "completed"
+    assert client.post(f"/api/missions/{m['id']}/resume?sync=true").status_code == 409
+
+    # 3. Live Pause during in-flight worker resets task back to `todo` (zero zombie `running`, zero reject penalty)
+    worker_started = asyncio.Event()
+
+    class PauseTestRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            if "需要将老板目标拆解" in req.prompt:
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps(
+                        {
+                            "summary": "暂停恢复验证",
+                            "tasks": [{"key": "p1", "title": "长耗时任务", "description": "sleep", "assigned_to": "coder"}],
+                        },
+                        ensure_ascii=False,
+                    ),
+                    engine="mock",
+                )
+            if "严格审查子任务交付成果" in req.prompt:
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps({"verdict": "approve", "summary": "ok"}),
+                    engine="mock",
+                )
+            if not worker_started.is_set():
+                worker_started.set()
+                await asyncio.sleep(30)
+            return RunnerResult(ok=True, output="completed after resume", engine="mock")
+
+    set_mock_runner(PauseTestRunner())
+    ws_pause = tmp_path / "pause_ws"
+    ch_pause = client.post(
+        "/api/channels",
+        json={"name": "暂停测试群", "workspace_path": str(ws_pause), "member_agent_ids": ["pm", "coder"]},
+    ).json()
+
+    async def _exercise_live_pause_and_resume():
+        from app.models import MissionCreateRequest
+
+        created = await _cos.create_mission(
+            MissionCreateRequest(
+                title="暂停不死锁演练",
+                goal="验证暂停时清理 running 状态",
+                chief_agent_id="pm",
+                channel_id=ch_pause["id"],
+                autonomy_level="autonomous",
+                auto_start=True,
+            ),
+            sync=False,
+        )
+        await asyncio.wait_for(worker_started.wait(), timeout=5.0)
+        paused = await _cos.pause_or_stop_mission(created["id"], mode="paused")
+        assert paused["status"] == "paused"
+        assert paused["tasks"][0]["status"] == "todo"
+        assert paused["tasks"][0]["reject_count"] == 0
+        # Also verify zombie `running` recovery on resume
+        with db_session() as conn:
+            conn.execute("UPDATE tasks SET status = 'running' WHERE id = ?", (paused["tasks"][0]["id"],))
+            conn.execute("UPDATE missions SET status = 'running' WHERE id = ?", (created["id"],))
+        await asyncio.wait_for(_cos._run_mission_loop(created["id"]), timeout=5.0)
+        final_d = _cos.get_mission_detail(created["id"])
+        assert final_d is not None and final_d["status"] == "completed"
+
+    asyncio.run(_exercise_live_pause_and_resume())
+
+
+def test_phase2_cr_p1_p2_pivot_resume_usage_isolation_abort_digest_and_indexes(
+    client: TestClient, tmp_path: Path
+):
+    import json as _json
+    import sqlite3
+    from app.database import db_session, init_db, utc_now
+    from app.services.chief_of_staff_service import chief_of_staff as _cos
+    from app.services.runners import set_mock_runner
+    from app.services.runners.base import AgentRunner, RunnerRequest, RunnerResult
+
+    for aid in ("pm", "coder", "qa"):
+        client.patch(f"/api/agents/{aid}", json={"engine": "mock"})
+
+    ws_dir = tmp_path / "cr_p1_ws"
+    ch = client.post(
+        "/api/channels",
+        json={"name": "CR-P1-回归群", "workspace_path": str(ws_dir), "member_agent_ids": ["pm", "coder", "qa"]},
+    ).json()
+
+    class PivotAndUsageRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            if "需要将老板目标拆解" in req.prompt:
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps(
+                        {
+                            "summary": "初始单任务",
+                            "tasks": [{"key": "a1", "title": "基础能力", "description": "done", "assigned_to": "coder"}],
+                        },
+                        ensure_ascii=False,
+                    ),
+                    engine="mock",
+                    input_tokens=100,
+                    output_tokens=20,
+                )
+            if "老板中途补充/变更指令" in req.prompt:
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps(
+                        {
+                            "action": "append_task",
+                            "rationale": "追加导出任务并立刻恢复执行",
+                            "new_tasks": [{"title": "追加导出", "description": "export", "assigned_to": "coder"}],
+                        },
+                        ensure_ascii=False,
+                    ),
+                    engine="mock",
+                    input_tokens=100,
+                    output_tokens=20,
+                )
+            if "严格审查子任务交付成果" in req.prompt:
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps({"verdict": "approve", "summary": "通过"}, ensure_ascii=False),
+                    engine="mock",
+                    input_tokens=100,
+                    output_tokens=20,
+                )
+            return RunnerResult(ok=True, output="work ok", engine="mock", input_tokens=200, output_tokens=50)
+
+    set_mock_runner(PivotAndUsageRunner())
+
+    # 1. Completed mission -> apply_pivot(auto_resume=True) MUST flip status to running and actually execute new task!
+    r_m = client.post(
+        "/api/missions?sync=true",
+        json={
+            "title": "Pivot恢复演练",
+            "goal": "先完成基础能力",
+            "chief_agent_id": "pm",
+            "channel_id": ch["id"],
+            "autonomy_level": "autonomous",
+            "auto_start": True,
+        },
+    )
+    assert r_m.status_code == 200
+    m = r_m.json()
+    assert m["status"] == "completed"
+    assert m["tasks_done"] == 1
+
+    r_piv = client.post(
+        f"/api/missions/{m['id']}/pivot?sync=true",
+        json={"instruction": "补一个导出模块", "auto_resume": True},
+    )
+    assert r_piv.status_code == 200
+    m_piv = r_piv.json()
+    assert m_piv["status"] == "completed"
+    assert m_piv["tasks_total"] == 2
+    assert m_piv["tasks_done"] == 2
+
+    # 2. `_sum_usage_since` isolates `mode='work'` only (never double-counts `chief` or leaks `chat`)
+    before_id = _cos._latest_usage_log_id()
+    with db_session() as conn:
+        now = utc_now()
+        conn.execute(
+            """
+            INSERT INTO usage_logs (channel_id, agent_id, engine, model, effort, mode, est_input_tokens, est_output_tokens, cache_read_tokens, duration_ms, created_at)
+            VALUES (?, 'pm', 'mock', 'm', 'low', 'chat', 5000, 1000, 0, 10, ?),
+                   (?, 'pm', 'mock', 'm', 'low', 'chief', 4000, 500, 0, 10, ?),
+                   (?, 'coder', 'mock', 'm', 'low', 'work', 1200, 300, 200, 10, ?)
+            """,
+            (ch["id"], now, ch["id"], now, ch["id"], now),
+        )
+    # Net work tokens = (1200 - 200) + 300 = 1300; chat(6000) & chief(4500) MUST be excluded!
+    assert _cos._sum_usage_since(before_id, ch["id"], agent_ids=["coder"]) == 1300
+
+    # 3. Circuit breaker `abort` ("停止并出简报") generates digest_md and dismisses pending checkpoints
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE missions SET token_budget = 5000, tokens_used = 9000, status = 'paused', digest_md = '' WHERE id = ?",
+            (m["id"],),
+        )
+    r_brk = client.post(f"/api/missions/{m['id']}/resume?sync=true")
+    assert r_brk.status_code == 200
+    cp_brk = next(c for c in r_brk.json()["checkpoints"] if c["status"] == "pending" and c["kind"] == "circuit_breaker")
+    r_abort = client.post(
+        f"/api/missions/{m['id']}/checkpoints/{cp_brk['id']}/resolve?sync=true",
+        json={"selected_option_id": "abort"},
+    )
+    assert r_abort.status_code == 200
+    m_aborted = r_abort.json()
+    assert m_aborted["status"] == "stopped"
+    assert "1 分钟高管简报" in m_aborted["digest_md"]
+    assert m_aborted["pending_checkpoints"] == 0
+
+    # 4. MissionUpdateRequest rejects bogus chief_effort_override (422) and accepts "" or valid effort
+    assert client.patch(f"/api/missions/{m['id']}", json={"chief_effort_override": "bogus"}).status_code == 422
+    assert client.patch(f"/api/missions/{m['id']}", json={"chief_effort_override": ""}).status_code == 200
+    assert client.patch(f"/api/missions/{m['id']}", json={"chief_effort_override": "medium"}).status_code == 200
+
+    # 4b. max_reject_per_task=0 must escalate/circuit-break on FIRST rejection (never fall back to 2!)
+    class AlwaysRejectRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            if "需要将老板目标拆解" in req.prompt:
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps(
+                        {
+                            "summary": "零重试熔断验证",
+                            "tasks": [{"key": "z1", "title": "零重试任务", "description": "test", "assigned_to": "coder"}],
+                        },
+                        ensure_ascii=False,
+                    ),
+                    engine="mock",
+                )
+            if "严格审查子任务交付成果" in req.prompt:
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps({"verdict": "reject", "summary": "首次即打回"}, ensure_ascii=False),
+                    engine="mock",
+                )
+            return RunnerResult(ok=True, output="attempt", engine="mock")
+
+    set_mock_runner(AlwaysRejectRunner())
+    r_z0 = client.post(
+        "/api/missions?sync=true",
+        json={
+            "title": "零重试熔断演练",
+            "goal": "验证 max_reject_per_task=0 首次打回直接熔断",
+            "chief_agent_id": "pm",
+            "channel_id": ch["id"],
+            "autonomy_level": "autonomous",
+            "max_reject_per_task": 0,
+            "auto_handoff": False,
+            "auto_start": True,
+        },
+    )
+    assert r_z0.status_code == 200
+    mz0 = r_z0.json()
+    assert mz0["status"] == "waiting_boss"
+    assert mz0["tasks"][0]["reject_count"] == 1
+    assert any(c["kind"] == "circuit_breaker" and c["status"] == "pending" for c in mz0["checkpoints"])
+    set_mock_runner(PivotAndUsageRunner())
+
+    # 5. Deleting a Chief agent cleanly pauses active missions they lead
+    temp_ag = client.post(
+        "/api/agents",
+        json={"name": "临时总控", "role_title": "临时", "system_prompt": "temp", "engine": "mock"},
+    ).json()
+    r_m2 = client.post(
+        "/api/missions?sync=false",
+        json={
+            "title": "删角色联动测试",
+            "goal": "测试删除总控角色",
+            "chief_agent_id": temp_ag["id"],
+            "channel_id": ch["id"],
+            "auto_start": False,
+        },
+    )
+    assert r_m2.status_code == 200
+    m2_id = r_m2.json()["id"]
+    with db_session() as conn:
+        conn.execute("UPDATE missions SET status = 'running' WHERE id = ?", (m2_id,))
+    assert client.delete(f"/api/agents/{temp_ag['id']}").status_code == 200
+    m2_after = client.get(f"/api/missions/{m2_id}").json()
+    assert m2_after["status"] == "paused"
+    assert "原总控角色已删除" in m2_after["last_error"]
+
+    # 6. Legacy DB without Phase 2 columns upgrades and creates all 3 Phase 2 indexes cleanly
+    legacy_db = tmp_path / "legacy_pre_p2.db"
+    c_leg = sqlite3.connect(str(legacy_db))
+    c_leg.executescript(
+        """
+        CREATE TABLE agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, role_title TEXT NOT NULL, avatar_color TEXT NOT NULL DEFAULT '#6366f1', system_prompt TEXT NOT NULL, engine TEXT NOT NULL DEFAULT 'codex', model TEXT NOT NULL DEFAULT '', reasoning_effort TEXT NOT NULL DEFAULT 'low', can_execute_code INTEGER NOT NULL DEFAULT 0, enabled_skills_json TEXT NOT NULL DEFAULT '[]', enabled_plugins_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL);
+        CREATE TABLE channels (id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'group', dm_agent_id TEXT, description TEXT NOT NULL DEFAULT '', max_rounds INTEGER NOT NULL DEFAULT 4, window_size INTEGER NOT NULL DEFAULT 10, rolling_summary TEXT NOT NULL DEFAULT '', summary_msg_id INTEGER NOT NULL DEFAULT 0, workspace_path TEXT NOT NULL DEFAULT '', github_url TEXT NOT NULL DEFAULT '', drive_sync_path TEXT NOT NULL DEFAULT '', member_agent_ids_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL);
+        CREATE TABLE tasks (id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', assigned_by_agent_id TEXT NOT NULL DEFAULT 'user', assigned_to_agent_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'todo', branch_name TEXT NOT NULL DEFAULT '', worktree_path TEXT NOT NULL DEFAULT '', git_diff TEXT NOT NULL DEFAULT '', cli_logs TEXT NOT NULL DEFAULT '', engine_used TEXT NOT NULL DEFAULT '', model_used TEXT NOT NULL DEFAULT '', effort_used TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, channel_id TEXT NOT NULL, sender_type TEXT NOT NULL, sender_id TEXT NOT NULL, sender_name TEXT NOT NULL, content TEXT NOT NULL, model_used TEXT NOT NULL DEFAULT '', effort_used TEXT NOT NULL DEFAULT '', est_input_tokens INTEGER NOT NULL DEFAULT 0, est_output_tokens INTEGER NOT NULL DEFAULT 0, task_id TEXT, created_at TEXT NOT NULL);
+        CREATE TABLE user_memories (id TEXT PRIMARY KEY, category TEXT NOT NULL DEFAULT 'general', content TEXT NOT NULL, source_channel_id TEXT NOT NULL DEFAULT '', confidence REAL NOT NULL DEFAULT 0.9, pinned INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
+        CREATE TABLE usage_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, channel_id TEXT NOT NULL, agent_id TEXT NOT NULL, engine TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', effort TEXT NOT NULL DEFAULT 'low', mode TEXT NOT NULL DEFAULT 'chat', est_input_tokens INTEGER NOT NULL DEFAULT 0, est_output_tokens INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+        CREATE TABLE channel_agent_sessions (channel_id TEXT NOT NULL, agent_id TEXT NOT NULL, engine TEXT NOT NULL, session_id TEXT NOT NULL DEFAULT '', last_synced_msg_id INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY (channel_id, agent_id, engine));
+        """
+    )
+    c_leg.close()
+    init_db(legacy_db)
+    c_chk = sqlite3.connect(str(legacy_db))
+    idxs = {r[0] for r in c_chk.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()}
+    c_chk.close()
+    assert "idx_tasks_mission_id" in idxs
+    assert "idx_mission_checkpoints_mid_status" in idxs
+    assert "idx_mission_events_mission_id" in idxs
+
+
+
 
 
 

@@ -394,7 +394,7 @@ class MissionUpdateRequest(BaseModel):
     auto_handoff: Optional[bool] = None
     token_budget: Optional[int] = Field(default=None, ge=5000, le=20000000)
     chief_model_override: Optional[str] = None
-    chief_effort_override: Optional[str] = None
+    chief_effort_override: Optional[EffortType | Literal[""]] = None
 
 
 class CheckpointResolveRequest(BaseModel):

@@ -19,8 +19,9 @@ from .memory_service import build_compact_memory_block, upsert_memory
 from .orchestrator import _enrich_task_row, orchestrator
 from .runners import get_runner
 from .runners.base import RunnerRequest
+from .skill_registry import skill_registry
 from .spec_service import get_spec_context_for_work
-from .workspace_service import commit_and_merge_worktree, ensure_git_repo
+from .workspace_service import commit_and_merge_worktree, ensure_git_repo, is_branch_merged_into_main
 
 EFFORT_ORDER = ["none", "low", "medium", "high", "xhigh", "max", "ultra"]
 
@@ -120,6 +121,28 @@ def _enrich_mission_row(conn: Any, row: Any) -> dict[str, Any]:
     return d
 
 
+def _mark_task_review_comments_resolved(conn: Any, task_id: str) -> None:
+    row = conn.execute("SELECT review_comments_json FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    if not row:
+        return
+    try:
+        arr = json.loads(row["review_comments_json"] or "[]")
+    except Exception:
+        return
+    if not isinstance(arr, list) or not arr:
+        return
+    changed = False
+    for item in arr:
+        if isinstance(item, dict) and not item.get("resolved"):
+            item["resolved"] = True
+            changed = True
+    if changed:
+        conn.execute(
+            "UPDATE tasks SET review_comments_json = ? WHERE id = ?",
+            (json.dumps(arr, ensure_ascii=False), task_id),
+        )
+
+
 class ChiefOfStaffService:
     """Autonomous Chief of Staff (总经理助理) mission supervisor with non-blocking human checkpoints."""
 
@@ -199,10 +222,20 @@ class ChiefOfStaffService:
             row = conn.execute("SELECT * FROM mission_events WHERE id = ?", (cur.lastrowid,)).fetchone()
         return _row_to_event(row)
 
+    def _get_mission_summary(self, mission_id: str) -> Optional[dict[str, Any]]:
+        with db_session() as conn:
+            row = conn.execute("SELECT * FROM missions WHERE id = ?", (mission_id,)).fetchone()
+            if not row:
+                return None
+            return _enrich_mission_row(conn, row)
+
     async def _emit_mission(self, mission_id: str, event_name: str = "mission_updated") -> None:
-        detail = self.get_mission_detail(mission_id)
-        if detail:
-            await orchestrator.emit(detail["channel_id"], event_name, {"mission": detail})
+        summary = self._get_mission_summary(mission_id)
+        if summary:
+            await orchestrator.emit(summary["channel_id"], event_name, {"mission": summary})
+
+    async def emit_mission_deleted(self, channel_id: str, mission_id: str) -> None:
+        await orchestrator.emit(channel_id, "mission_deleted", {"mission_id": mission_id})
 
     async def _post_chief_message(
         self,
@@ -241,19 +274,39 @@ class ChiefOfStaffService:
             row = conn.execute("SELECT COALESCE(MAX(id), 0) AS mx FROM usage_logs").fetchone()
         return int(row["mx"] or 0) if row else 0
 
-    def _sum_usage_since(self, since_log_id: int, channel_id: str) -> int:
+    def _sum_usage_since(
+        self,
+        since_log_id: int,
+        channel_id: str,
+        agent_ids: Optional[list[str]] = None,
+    ) -> int:
         with db_session() as conn:
-            row = conn.execute(
-                """
-                SELECT COALESCE(SUM(
-                    (CASE WHEN est_input_tokens > cache_read_tokens THEN est_input_tokens - cache_read_tokens ELSE 0 END)
-                    + est_output_tokens
-                ), 0) AS net_tok
-                FROM usage_logs
-                WHERE id > ? AND channel_id = ?
-                """,
-                (since_log_id, channel_id),
-            ).fetchone()
+            if agent_ids:
+                unique_ids = list(dict.fromkeys(agent_ids))
+                placeholders = ",".join("?" for _ in unique_ids)
+                row = conn.execute(
+                    f"""
+                    SELECT COALESCE(SUM(
+                        (CASE WHEN est_input_tokens > cache_read_tokens THEN est_input_tokens - cache_read_tokens ELSE 0 END)
+                        + est_output_tokens
+                    ), 0) AS net_tok
+                    FROM usage_logs
+                    WHERE id > ? AND channel_id = ? AND mode = 'work' AND agent_id IN ({placeholders})
+                    """,
+                    (since_log_id, channel_id, *unique_ids),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    SELECT COALESCE(SUM(
+                        (CASE WHEN est_input_tokens > cache_read_tokens THEN est_input_tokens - cache_read_tokens ELSE 0 END)
+                        + est_output_tokens
+                    ), 0) AS net_tok
+                    FROM usage_logs
+                    WHERE id > ? AND channel_id = ? AND mode = 'work'
+                    """,
+                    (since_log_id, channel_id),
+                ).fetchone()
         return int(row["net_tok"] or 0) if row else 0
 
     async def _run_chief_llm(
@@ -389,6 +442,7 @@ class ChiefOfStaffService:
                 raise ValueError(f"Chief agent `{body.chief_agent_id}` not found")
 
             target_channel_id = (body.channel_id or "").strip()
+            new_channel_ws_path = ""
             if body.create_new_channel or not target_channel_id:
                 from ..config import DEFAULT_DRIVE_SYNC_ROOT, DEFAULT_PROJECTS_ROOT
                 from ..routers.channels import _slugify
@@ -405,6 +459,7 @@ class ChiefOfStaffService:
                 ws_path = body.workspace_path.strip() or str(DEFAULT_PROJECTS_ROOT / slug)
                 drive_path = str(DEFAULT_DRIVE_SYNC_ROOT / slug)
                 ensure_git_repo(ws_path)
+                new_channel_ws_path = ws_path
 
                 mids = list(dict.fromkeys([m for m in body.member_agent_ids if m]))
                 if not mids:
@@ -438,6 +493,10 @@ class ChiefOfStaffService:
                     raise ValueError(f"Channel `{target_channel_id}` not found")
                 if ch_row["type"] != "group":
                     raise ValueError("总控托管模式仅支持在项目讨论群运行（不能在私聊频道启动）")
+                if not (ch_row["workspace_path"] or "").strip():
+                    raise ValueError(
+                        "目标项目群尚未绑定本地项目目录 (workspace_path)，请先配置工作区或切换为「一键拉新群」"
+                    )
 
             mission_id = f"msn-{uuid.uuid4().hex[:8]}"
             now = utc_now()
@@ -472,6 +531,9 @@ class ChiefOfStaffService:
                     now,
                 ),
             )
+
+        if new_channel_ws_path:
+            skill_registry.scan(extra_workspace=new_channel_ws_path)
 
         self._add_event(
             mission_id=mission_id,
@@ -536,32 +598,80 @@ class ChiefOfStaffService:
         return True
 
     async def pause_or_stop_mission(self, mission_id: str, *, mode: str = "paused") -> dict[str, Any]:
-        ev = self._stop_events.get(mission_id)
-        if ev:
-            ev.set()
-        task_handle = self._running_missions.get(mission_id)
-        if task_handle and not task_handle.done():
-            task_handle.cancel()
-
         with db_session() as conn:
             row = conn.execute("SELECT * FROM missions WHERE id = ?", (mission_id,)).fetchone()
             if not row:
                 raise ValueError(f"Mission `{mission_id}` not found")
-            running_tasks = conn.execute(
-                "SELECT id FROM tasks WHERE mission_id = ? AND status = 'running'",
-                (mission_id,),
-            ).fetchall()
-            for tr in running_tasks:
-                orchestrator.stop_task(tr["id"])
-            next_status = "stopped" if mode == "stopped" else "paused"
+            channel_id = row["channel_id"]
+            running_task_ids = [
+                r["id"]
+                for r in conn.execute(
+                    "SELECT id FROM tasks WHERE mission_id = ? AND status = 'running'",
+                    (mission_id,),
+                ).fetchall()
+            ]
+
+        # Signal stop BEFORE cancelling so in-flight loop & workers wind down cleanly
+        ev = self._stop_events.get(mission_id)
+        if ev:
+            ev.set()
+        for tid in running_task_ids:
+            orchestrator.stop_task(tid)
+
+        task_handle = self._running_missions.get(mission_id)
+        if task_handle and not task_handle.done():
+            task_handle.cancel()
+            try:
+                await asyncio.wait_for(asyncio.shield(task_handle), timeout=1.5)
+            except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+                pass
+
+        next_status = "stopped" if mode == "stopped" else "paused"
+        now = utc_now()
+        reset_tasks: list[dict[str, Any]] = []
+        with db_session() as conn:
             conn.execute(
                 "UPDATE missions SET status = ?, updated_at = ? WHERE id = ?",
-                (next_status, utc_now(), mission_id),
+                (next_status, now, mission_id),
             )
+            # Re-queue tasks interrupted by pause/stop so Resume never hangs on zombie `running`
+            # and never penalizes reject_count for Boss's manual pause.
+            interrupted_ids = set(running_task_ids)
+            for r in conn.execute(
+                "SELECT id FROM tasks WHERE mission_id = ? AND status = 'running'",
+                (mission_id,),
+            ).fetchall():
+                interrupted_ids.add(r["id"])
+            for tid in interrupted_ids:
+                t_row = conn.execute("SELECT status, cli_logs FROM tasks WHERE id = ?", (tid,)).fetchone()
+                if not t_row:
+                    continue
+                if t_row["status"] == "running" or (
+                    t_row["status"] == "blocked" and "[STOPPED]" in (t_row["cli_logs"] or "")
+                ):
+                    conn.execute(
+                        "UPDATE tasks SET status = 'todo', updated_at = ? WHERE id = ?",
+                        (now, tid),
+                    )
+                    reset_tasks.append(
+                        _enrich_task_row(conn.execute("SELECT * FROM tasks WHERE id = ?", (tid,)).fetchone())
+                    )
+            if next_status == "stopped":
+                conn.execute(
+                    """
+                    UPDATE mission_checkpoints
+                    SET status = 'dismissed', resolved_at = ?
+                    WHERE mission_id = ? AND status = 'pending'
+                    """,
+                    (now, mission_id),
+                )
+
+        for rt in reset_tasks:
+            await orchestrator.emit(channel_id, "task_updated", {"task": rt})
 
         self._add_event(
             mission_id=mission_id,
-            channel_id=row["channel_id"],
+            channel_id=channel_id,
             event_type="mission_paused" if mode != "stopped" else "mission_stopped",
             actor="boss",
             title="老板暂停托管运行" if mode != "stopped" else "老板中止托管任务",
@@ -576,8 +686,46 @@ class ChiefOfStaffService:
             rows = conn.execute(
                 "SELECT id FROM missions WHERE channel_id = ?", (channel_id,)
             ).fetchall()
+            running_tids = [
+                r["id"]
+                for r in conn.execute(
+                    "SELECT id FROM tasks WHERE channel_id = ? AND mission_id != '' AND status = 'running'",
+                    (channel_id,),
+                ).fetchall()
+            ]
+        for tid in running_tids:
+            orchestrator.stop_task(tid)
         for r in rows:
             mid = r["id"]
+            ev = self._stop_events.pop(mid, None)
+            if ev:
+                ev.set()
+            t = self._running_missions.pop(mid, None)
+            if t and not t.done():
+                t.cancel()
+
+    def stop_missions_for_agent(self, agent_id: str) -> None:
+        with db_session() as conn:
+            rows = conn.execute(
+                "SELECT id FROM missions WHERE chief_agent_id = ? AND status IN ('planning', 'running', 'waiting_boss')",
+                (agent_id,),
+            ).fetchall()
+            mids = [r["id"] for r in rows]
+            for mid in mids:
+                for tr in conn.execute(
+                    "SELECT id FROM tasks WHERE mission_id = ? AND status = 'running'",
+                    (mid,),
+                ).fetchall():
+                    orchestrator.stop_task(tr["id"])
+                conn.execute(
+                    "UPDATE tasks SET status = 'todo', updated_at = ? WHERE mission_id = ? AND status = 'running'",
+                    (utc_now(), mid),
+                )
+                conn.execute(
+                    "UPDATE missions SET status = 'paused', last_error = ?, updated_at = ? WHERE id = ?",
+                    ("原总控角色已删除，已自动暂停托管", utc_now(), mid),
+                )
+        for mid in mids:
             ev = self._stop_events.pop(mid, None)
             if ev:
                 ev.set()
@@ -597,6 +745,8 @@ class ChiefOfStaffService:
             m_row = conn.execute("SELECT * FROM missions WHERE id = ?", (mission_id,)).fetchone()
             if not m_row:
                 raise ValueError(f"Mission `{mission_id}` not found")
+            if m_row["status"] == "stopped":
+                raise ValueError("该托管任务已中止，无法继续拍板")
             cp_row = conn.execute(
                 "SELECT * FROM mission_checkpoints WHERE id = ? AND mission_id = ?",
                 (checkpoint_id, mission_id),
@@ -607,10 +757,109 @@ class ChiefOfStaffService:
                 raise ValueError("该拍板节点已处理，请勿重复提交")
             ch_row = conn.execute("SELECT * FROM channels WHERE id = ?", (m_row["channel_id"],)).fetchone()
             options = json.loads(cp_row["options_json"] or "[]")
-            opt_map = {o.get("id"): o for o in options if isinstance(o, dict)}
+            opt_map = {o.get("id"): o for o in options if isinstance(o, dict) and o.get("id")}
             chosen = opt_map.get(body.selected_option_id)
+            if opt_map and chosen is None:
+                raise ValueError(
+                    f"无效的拍板选项 `{body.selected_option_id}`，可选值: {', '.join(opt_map.keys())}"
+                )
             chosen_label = (chosen.get("label") if chosen else body.selected_option_id) or body.selected_option_id
-            now = utc_now()
+
+        opt_id = body.selected_option_id
+        cp_kind = cp_row["kind"]
+        cp_task_id = cp_row["task_id"] or ""
+        ws_path = (ch_row["workspace_path"] if ch_row else "") or ""
+
+        # Execute risky git merge operations BEFORE marking checkpoint resolved so conflicts never silently pass!
+        pre_merge_lines: list[str] = []
+        if cp_kind == "task_checkpoint" and cp_task_id and opt_id == "approve_merge" and ws_path:
+            with db_session() as conn:
+                t_row = conn.execute("SELECT * FROM tasks WHERE id = ?", (cp_task_id,)).fetchone()
+            if t_row and t_row["branch_name"]:
+                async with orchestrator._get_git_lock(ws_path):
+                    already_merged = await asyncio.to_thread(
+                        is_branch_merged_into_main,
+                        ws_path,
+                        t_row["branch_name"],
+                        t_row["worktree_path"],
+                    )
+                    if already_merged:
+                        ok_m, m_msg = True, f"分支 `{t_row['branch_name']}` 已合入主干（无需重复合并）"
+                    else:
+                        ok_m, m_msg = await asyncio.to_thread(
+                            commit_and_merge_worktree,
+                            ws_path,
+                            t_row["branch_name"],
+                            t_row["worktree_path"],
+                            f"mission({mission_id})/{cp_task_id}: {t_row['title']}",
+                        )
+                self._add_event(
+                    mission_id=mission_id,
+                    channel_id=m_row["channel_id"],
+                    task_id=cp_task_id,
+                    event_type="branch_merged" if ok_m else "merge_failed",
+                    actor="chief",
+                    title="分支已合并主干" if ok_m else "分支合并遇到冲突",
+                    detail=m_msg,
+                )
+                if not ok_m:
+                    with db_session() as conn:
+                        conn.execute(
+                            "UPDATE missions SET last_error = ?, updated_at = ? WHERE id = ?",
+                            (f"任务分支合并冲突：{m_msg}"[:1000], utc_now(), mission_id),
+                        )
+                    await self._emit_mission(mission_id)
+                    raise ValueError(f"分支合并冲突（已保持待拍板状态，未标完成）：{m_msg}")
+
+        elif cp_kind == "final_delivery" and opt_id == "approve_merge_all" and ws_path:
+            with db_session() as conn:
+                done_tasks = conn.execute(
+                    "SELECT * FROM tasks WHERE mission_id = ? AND branch_name != '' ORDER BY created_at ASC",
+                    (mission_id,),
+                ).fetchall()
+            failed_branches: list[str] = []
+            async with orchestrator._get_git_lock(ws_path):
+                for tr in done_tasks:
+                    already_merged = await asyncio.to_thread(
+                        is_branch_merged_into_main,
+                        ws_path,
+                        tr["branch_name"],
+                        tr["worktree_path"],
+                    )
+                    if already_merged:
+                        pre_merge_lines.append(f"- `{tr['branch_name']}`: ⏭️ 已合入主干（跳过重复合并）")
+                        continue
+                    ok_m, m_msg = await asyncio.to_thread(
+                        commit_and_merge_worktree,
+                        ws_path,
+                        tr["branch_name"],
+                        tr["worktree_path"],
+                        f"mission({mission_id})/{tr['id']}: {tr['title']}",
+                    )
+                    pre_merge_lines.append(f"- `{tr['branch_name']}`: {'✅' if ok_m else '❌'} {m_msg}")
+                    if not ok_m:
+                        failed_branches.append(f"{tr['branch_name']}: {m_msg}")
+            if failed_branches:
+                fail_summary = "; ".join(failed_branches)[:900]
+                self.generate_digest(mission_id, extra_footer="\n".join(pre_merge_lines))
+                self._add_event(
+                    mission_id=mission_id,
+                    channel_id=m_row["channel_id"],
+                    event_type="merge_failed",
+                    actor="chief",
+                    title=f"终审合入遇到冲突（{len(failed_branches)} 个分支失败）",
+                    detail="\n".join(pre_merge_lines),
+                )
+                with db_session() as conn:
+                    conn.execute(
+                        "UPDATE missions SET status = 'waiting_boss', last_error = ?, updated_at = ? WHERE id = ?",
+                        (f"终审合入冲突，请处理后重试或选择仅标记完成：{fail_summary}", utc_now(), mission_id),
+                    )
+                await self._emit_mission(mission_id)
+                raise ValueError(f"部分分支合并冲突（未标记托管完成）：{fail_summary}")
+
+        now = utc_now()
+        with db_session() as conn:
             conn.execute(
                 """
                 UPDATE mission_checkpoints
@@ -625,6 +874,10 @@ class ChiefOfStaffService:
                     now,
                     checkpoint_id,
                 ),
+            )
+            conn.execute(
+                "UPDATE missions SET last_error = '', updated_at = ? WHERE id = ?",
+                (now, mission_id),
             )
 
         # Capture Boss preference into long-term memory when requested
@@ -646,7 +899,7 @@ class ChiefOfStaffService:
         self._add_event(
             mission_id=mission_id,
             channel_id=m_row["channel_id"],
-            task_id=cp_row["task_id"] or "",
+            task_id=cp_task_id,
             event_type="checkpoint_resolved",
             actor="boss",
             title=f"老板拍板：{cp_row['title']} → {chosen_label}",
@@ -658,50 +911,40 @@ class ChiefOfStaffService:
             },
         )
 
-        opt_id = body.selected_option_id
-        cp_kind = cp_row["kind"]
-        cp_task_id = cp_row["task_id"] or ""
         should_resume = True
 
         if cp_kind == "plan_approval":
             if opt_id == "reject_plan":
+                deleted_task_ids: list[str] = []
                 with db_session() as conn:
+                    deleted_task_ids = [
+                        r["id"]
+                        for r in conn.execute(
+                            "SELECT id FROM tasks WHERE mission_id = ? AND status = 'todo'",
+                            (mission_id,),
+                        ).fetchall()
+                    ]
                     conn.execute("DELETE FROM tasks WHERE mission_id = ? AND status = 'todo'", (mission_id,))
-                    if body.boss_note.strip():
-                        conn.execute(
-                            "UPDATE missions SET goal = ?, status = 'planning', updated_at = ? WHERE id = ?",
-                            (
-                                f"{m_row['goal']}\n\n[老板修订规划要求]\n{body.boss_note.strip()}",
-                                utc_now(),
-                                mission_id,
-                            ),
-                        )
+                    cur_goal = conn.execute("SELECT goal FROM missions WHERE id = ?", (mission_id,)).fetchone()["goal"]
+                    next_goal = (
+                        f"{cur_goal}\n\n[老板修订规划要求]\n{body.boss_note.strip()}"
+                        if body.boss_note.strip()
+                        else cur_goal
+                    )
+                    conn.execute(
+                        "UPDATE missions SET goal = ?, status = 'planning', updated_at = ? WHERE id = ?",
+                        (next_goal, utc_now(), mission_id),
+                    )
+                for del_tid in deleted_task_ids:
+                    await orchestrator.emit(m_row["channel_id"], "task_deleted", {"task_id": del_tid})
             elif opt_id == "abort":
                 should_resume = False
                 await self.pause_or_stop_mission(mission_id, mode="stopped")
 
         elif cp_kind == "task_checkpoint" and cp_task_id:
             if opt_id in ("approve", "approve_merge"):
-                if opt_id == "approve_merge" and ch_row and ch_row["workspace_path"]:
-                    with db_session() as conn:
-                        t_row = conn.execute("SELECT * FROM tasks WHERE id = ?", (cp_task_id,)).fetchone()
-                    if t_row and t_row["branch_name"]:
-                        ok_m, m_msg = commit_and_merge_worktree(
-                            ch_row["workspace_path"],
-                            t_row["branch_name"],
-                            t_row["worktree_path"],
-                            f"mission({mission_id})/{cp_task_id}: {t_row['title']}",
-                        )
-                        self._add_event(
-                            mission_id=mission_id,
-                            channel_id=m_row["channel_id"],
-                            task_id=cp_task_id,
-                            event_type="branch_merged" if ok_m else "merge_failed",
-                            actor="chief",
-                            title="分支已合并主干" if ok_m else "分支合并遇到冲突",
-                            detail=m_msg,
-                        )
                 with db_session() as conn:
+                    _mark_task_review_comments_resolved(conn, cp_task_id)
                     conn.execute(
                         "UPDATE tasks SET status = 'done', requires_boss_review = 0, updated_at = ? WHERE id = ?",
                         (utc_now(), cp_task_id),
@@ -751,6 +994,7 @@ class ChiefOfStaffService:
                 await orchestrator.emit(m_row["channel_id"], "task_updated", {"task": t_upd})
             elif opt_id == "skip_task" and cp_task_id:
                 with db_session() as conn:
+                    _mark_task_review_comments_resolved(conn, cp_task_id)
                     conn.execute(
                         "UPDATE tasks SET status = 'done', updated_at = ? WHERE id = ?",
                         (utc_now(), cp_task_id),
@@ -760,45 +1004,59 @@ class ChiefOfStaffService:
             elif opt_id in ("pause", "abort"):
                 should_resume = False
                 await self.pause_or_stop_mission(mission_id, mode="stopped" if opt_id == "abort" else "paused")
+                if opt_id == "abort":
+                    self.generate_digest(mission_id)
+                    await self._emit_mission(mission_id)
 
         elif cp_kind == "decision":
+            boss_note = body.boss_note.strip()
             decision_text = f"老板针对「{cp_row['title']}」拍板采用：{chosen_label}" + (
-                f"（补充：{body.boss_note.strip()}）" if body.boss_note.strip() else ""
+                f"（补充：{boss_note}）" if boss_note else ""
             )
             if cp_task_id:
-                self._append_task_review_comments(
-                    cp_task_id,
-                    [{"file": "(summary)", "line": 0, "side": "file", "comment": decision_text}],
-                )
-                with db_session() as conn:
-                    conn.execute(
-                        "UPDATE tasks SET status = 'todo', updated_at = ? WHERE id = ?",
-                        (utc_now(), cp_task_id),
+                if opt_id == "retry_review":
+                    # Keep task in `in_review` so Step B immediately re-runs Chief review without burning worker tokens
+                    with db_session() as conn:
+                        conn.execute(
+                            "UPDATE tasks SET status = 'in_review', updated_at = ? WHERE id = ?",
+                            (utc_now(), cp_task_id),
+                        )
+                        t_upd = _enrich_task_row(
+                            conn.execute("SELECT * FROM tasks WHERE id = ?", (cp_task_id,)).fetchone()
+                        )
+                    await orchestrator.emit(m_row["channel_id"], "task_updated", {"task": t_upd})
+                elif opt_id in ("proceed", "approve") and not boss_note:
+                    with db_session() as conn:
+                        _mark_task_review_comments_resolved(conn, cp_task_id)
+                        conn.execute(
+                            "UPDATE tasks SET status = 'done', requires_boss_review = 0, updated_at = ? WHERE id = ?",
+                            (utc_now(), cp_task_id),
+                        )
+                        t_upd = _enrich_task_row(
+                            conn.execute("SELECT * FROM tasks WHERE id = ?", (cp_task_id,)).fetchone()
+                        )
+                    await orchestrator.emit(m_row["channel_id"], "task_updated", {"task": t_upd})
+                else:
+                    self._append_task_review_comments(
+                        cp_task_id,
+                        [{"file": "(summary)", "line": 0, "side": "file", "comment": decision_text}],
                     )
-                    t_upd = _enrich_task_row(conn.execute("SELECT * FROM tasks WHERE id = ?", (cp_task_id,)).fetchone())
-                await orchestrator.emit(m_row["channel_id"], "task_updated", {"task": t_upd})
+                    with db_session() as conn:
+                        conn.execute(
+                            "UPDATE tasks SET status = 'todo', updated_at = ? WHERE id = ?",
+                            (utc_now(), cp_task_id),
+                        )
+                        t_upd = _enrich_task_row(
+                            conn.execute("SELECT * FROM tasks WHERE id = ?", (cp_task_id,)).fetchone()
+                        )
+                    await orchestrator.emit(m_row["channel_id"], "task_updated", {"task": t_upd})
 
         elif cp_kind == "final_delivery":
             should_resume = False
-            merge_lines: list[str] = []
-            if opt_id == "approve_merge_all" and ch_row and ch_row["workspace_path"]:
-                with db_session() as conn:
-                    done_tasks = conn.execute(
-                        "SELECT * FROM tasks WHERE mission_id = ? AND branch_name != '' ORDER BY created_at ASC",
-                        (mission_id,),
-                    ).fetchall()
-                for tr in done_tasks:
-                    ok_m, m_msg = commit_and_merge_worktree(
-                        ch_row["workspace_path"],
-                        tr["branch_name"],
-                        tr["worktree_path"],
-                        f"mission({mission_id})/{tr['id']}: {tr['title']}",
-                    )
-                    merge_lines.append(f"- `{tr['branch_name']}`: {'✅' if ok_m else '❌'} {m_msg}")
-            digest = self.generate_digest(mission_id, extra_footer="\n".join(merge_lines))
+            digest = self.generate_digest(mission_id, extra_footer="\n".join(pre_merge_lines))
             with db_session() as conn:
                 conn.execute(
-                    "UPDATE missions SET status = 'completed', digest_md = ?, updated_at = ? WHERE id = ?",
+                    "UPDATE missions SET status = 'completed', digest_md = ?, last_error = '', updated_at = ? WHERE id = ?",
                     (digest, utc_now(), mission_id),
                 )
             self._add_event(
@@ -807,20 +1065,30 @@ class ChiefOfStaffService:
                 event_type="mission_completed",
                 actor="chief",
                 title="托管目标验收交付完成",
-                detail="\n".join(merge_lines) if merge_lines else "所有任务已验收收口（保留独立分支）",
+                detail="\n".join(pre_merge_lines) if pre_merge_lines else "所有任务已验收收口（保留独立分支）",
             )
 
         await self._emit_mission(mission_id)
         if should_resume:
             with db_session() as conn:
-                conn.execute(
-                    "UPDATE missions SET status = 'running', updated_at = ? WHERE id = ?",
-                    (utc_now(), mission_id),
-                )
-            if sync:
-                await self._run_mission_loop(mission_id)
-            else:
-                self.start_mission_bg(mission_id)
+                has_other_blocking = conn.execute(
+                    """
+                    SELECT 1 FROM mission_checkpoints
+                    WHERE mission_id = ? AND status = 'pending' AND blocking = 1 AND task_id = ''
+                    LIMIT 1
+                    """,
+                    (mission_id,),
+                ).fetchone()
+            if not has_other_blocking:
+                with db_session() as conn:
+                    conn.execute(
+                        "UPDATE missions SET status = 'running', updated_at = ? WHERE id = ?",
+                        (utc_now(), mission_id),
+                    )
+                if sync:
+                    await self._run_mission_loop(mission_id)
+                else:
+                    self.start_mission_bg(mission_id)
 
         detail = self.get_mission_detail(mission_id)
         assert detail is not None
@@ -910,12 +1178,22 @@ class ChiefOfStaffService:
             target_tid = str((parsed or {}).get("revise_task_id") or "").strip()
             note = str((parsed or {}).get("revise_note") or body.instruction.strip()).strip()
             if target_tid and any(t["id"] == target_tid and t["status"] in ("todo", "blocked") for t in existing_tasks):
+                now_rev = utc_now()
                 with db_session() as conn:
                     old_row = conn.execute("SELECT description FROM tasks WHERE id = ?", (target_tid,)).fetchone()
                     new_desc = f"{(old_row['description'] if old_row else '')}\n\n[中途需求变更]\n{note}".strip()
                     conn.execute(
-                        "UPDATE tasks SET description = ?, status = 'todo', updated_at = ? WHERE id = ?",
-                        (new_desc, utc_now(), target_tid),
+                        "UPDATE tasks SET description = ?, status = 'todo', reject_count = 0, updated_at = ? WHERE id = ?",
+                        (new_desc, now_rev, target_tid),
+                    )
+                    # Clear stale pending checkpoints on the revised task so Step C actually re-dispatches it
+                    conn.execute(
+                        """
+                        UPDATE mission_checkpoints
+                        SET status = 'dismissed', resolved_at = ?
+                        WHERE mission_id = ? AND task_id = ? AND status = 'pending'
+                        """,
+                        (now_rev, mission_id, target_tid),
                     )
                     t_upd = _enrich_task_row(conn.execute("SELECT * FROM tasks WHERE id = ?", (target_tid,)).fetchone())
                 await orchestrator.emit(mission_dict["channel_id"], "task_updated", {"task": t_upd})
@@ -949,11 +1227,24 @@ class ChiefOfStaffService:
                 created_ids.append(rec["id"])
                 await orchestrator.emit(mission_dict["channel_id"], "task_created", {"task": rec})
 
+        now_piv = utc_now()
         with db_session() as conn:
+            latest_goal_row = conn.execute("SELECT goal FROM missions WHERE id = ?", (mission_id,)).fetchone()
+            base_goal = latest_goal_row["goal"] if latest_goal_row else mission_dict["goal"]
             conn.execute(
                 "UPDATE missions SET goal = ?, updated_at = ? WHERE id = ?",
-                (f"{mission_dict['goal']}\n\n[中途变更] {body.instruction.strip()}", utc_now(), mission_id),
+                (f"{base_goal}\n\n[中途变更] {body.instruction.strip()}", now_piv, mission_id),
             )
+            if action in ("append_task", "revise_pending"):
+                # Dismiss any stale final_delivery checkpoint since new/revised work now exists
+                conn.execute(
+                    """
+                    UPDATE mission_checkpoints
+                    SET status = 'dismissed', resolved_at = ?
+                    WHERE mission_id = ? AND kind = 'final_delivery' AND status = 'pending'
+                    """,
+                    (now_piv, mission_id),
+                )
 
         self._add_event(
             mission_id=mission_id,
@@ -971,13 +1262,37 @@ class ChiefOfStaffService:
             f"📌 **中途需求变更已处理（{mission_dict['title']}）**\n- 评估：{rationale}"
             + (f"\n- 新增子任务：{len(created_ids)} 项（不影响已完成任务）" if created_ids else ""),
         )
-        await self._emit_mission(mission_id)
 
         if body.auto_resume and not self.is_mission_running(mission_id):
-            if sync:
-                await self._run_mission_loop(mission_id)
-            else:
-                self.start_mission_bg(mission_id)
+            with db_session() as conn:
+                has_blocking = conn.execute(
+                    """
+                    SELECT 1 FROM mission_checkpoints
+                    WHERE mission_id = ? AND status = 'pending' AND blocking = 1 AND task_id = ''
+                    LIMIT 1
+                    """,
+                    (mission_id,),
+                ).fetchone()
+                if not has_blocking:
+                    conn.execute(
+                        """
+                        UPDATE missions
+                        SET status = 'running',
+                            last_error = '',
+                            max_cycles = CASE WHEN cycles_done >= max_cycles THEN cycles_done + 6 ELSE max_cycles END,
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (utc_now(), mission_id),
+                    )
+            await self._emit_mission(mission_id)
+            if not has_blocking:
+                if sync:
+                    await self._run_mission_loop(mission_id)
+                else:
+                    self.start_mission_bg(mission_id)
+        else:
+            await self._emit_mission(mission_id)
 
         detail = self.get_mission_detail(mission_id)
         assert detail is not None
@@ -1094,7 +1409,13 @@ class ChiefOfStaffService:
                 pass
         return digest_md
 
-    async def _plan_mission_tasks(self, mission: dict[str, Any], chief: Any, ch: Any) -> bool:
+    async def _plan_mission_tasks(
+        self,
+        mission: dict[str, Any],
+        chief: Any,
+        ch: Any,
+        stop_ev: Optional[asyncio.Event] = None,
+    ) -> bool:
         """Decomposes the Boss's goal into a real executable DAG of tasks (code + doc deliverables)."""
         with db_session() as conn:
             member_ids = json.loads(ch["member_agent_ids_json"] or "[]")
@@ -1171,7 +1492,12 @@ class ChiefOfStaffService:
                 }
             ]
 
+        if stop_ev and stop_ev.is_set():
+            return False
+
+        # Two-pass creation so out-of-order `depends_on_keys` references still wire up accurately
         key_to_task_id: dict[str, str] = {}
+        pending_dep_specs: list[tuple[str, list[str]]] = []
         created_tasks: list[dict[str, Any]] = []
         for idx, item in enumerate(raw_tasks[:8], 1):
             if not isinstance(item, dict):
@@ -1180,8 +1506,11 @@ class ChiefOfStaffService:
             to_id = str(item.get("assigned_to") or "").strip()
             if to_id not in valid_ids:
                 to_id = default_coder
-            dep_keys = item.get("depends_on_keys") if isinstance(item.get("depends_on_keys"), list) else []
-            dep_ids = [key_to_task_id[str(k)] for k in dep_keys if str(k) in key_to_task_id]
+            dep_keys = [
+                str(k).strip()
+                for k in (item.get("depends_on_keys") if isinstance(item.get("depends_on_keys"), list) else [])
+                if str(k).strip()
+            ]
             eff = clamp_effort(
                 str(item.get("effort") or "medium"),
                 mission["effort_policy"],
@@ -1194,15 +1523,45 @@ class ChiefOfStaffService:
                 description=str(item.get("description") or mission["goal"]).strip(),
                 assigned_by_agent_id=chief["id"],
                 assigned_to_agent_id=to_id,
-                depends_on=dep_ids,
+                depends_on=[],
                 mission_id=mission["id"],
                 requires_boss_review=bool(item.get("requires_boss_review", False)),
                 planned_effort=eff,
                 deliverable_type=str(item.get("deliverable_type") or "code"),
             )
             key_to_task_id[tkey] = rec["id"]
+            pending_dep_specs.append((rec["id"], dep_keys))
             created_tasks.append(rec)
+
+        # Second pass: wire resolved dependencies (validating acyclic DAG per edge)
+        wired_tasks: list[dict[str, Any]] = []
+        for rec, (tid, dep_keys) in zip(created_tasks, pending_dep_specs):
+            mapped_ids = [
+                key_to_task_id[k]
+                for k in dep_keys
+                if k in key_to_task_id and key_to_task_id[k] != tid
+            ]
+            valid_deps: list[str] = []
+            for cand_id in dict.fromkeys(mapped_ids):
+                try:
+                    valid_deps = orchestrator.validate_task_dependencies(
+                        mission["channel_id"], tid, [*valid_deps, cand_id]
+                    )
+                except ValueError:
+                    continue
+            if valid_deps:
+                with db_session() as conn:
+                    conn.execute(
+                        "UPDATE tasks SET depends_on_json = ?, updated_at = ? WHERE id = ?",
+                        (json.dumps(valid_deps, ensure_ascii=False), utc_now(), tid),
+                    )
+                    rec = _enrich_task_row(conn.execute("SELECT * FROM tasks WHERE id = ?", (tid,)).fetchone())
+            wired_tasks.append(rec)
             await orchestrator.emit(mission["channel_id"], "task_created", {"task": rec})
+        created_tasks = wired_tasks
+
+        if stop_ev and stop_ev.is_set():
+            return False
 
         with db_session() as conn:
             conn.execute(
@@ -1357,10 +1716,58 @@ class ChiefOfStaffService:
             "你是严谨的工程总控审查官。只有确实存在缺陷/漏需求时才 reject；需求存在歧义需老板定夺时 escalate；其余 approve。只输出 JSON。",
         )
         parsed = extract_json_object(raw_out) if ok else None
-        verdict = str((parsed or {}).get("verdict") or "approve").strip().lower()
-        summary = str((parsed or {}).get("summary") or "总控审查通过。").strip()
+        verdict = str((parsed or {}).get("verdict") or "").strip().lower()
+        summary = str((parsed or {}).get("summary") or "").strip()
+
+        # Fail-closed: NEVER rubber-stamp unreviewed code if Chief CLI errored or returned non-JSON!
+        if not ok or parsed is None or verdict not in ("approve", "reject", "escalate"):
+            err_detail = (
+                f"总控审查 CLI 调用失败：{(raw_out or '无返回')[:400]}"
+                if not ok
+                else f"总控返回无法解析为合法审查 JSON（verdict={verdict or '缺失'}）：{(raw_out or '')[:300]}"
+            )
+            self._add_event(
+                mission_id=mission["id"],
+                channel_id=mission["channel_id"],
+                task_id=tid,
+                event_type="review_failed",
+                actor="chief",
+                title=f"总控审查异常（未自动放行）：{task['title']}",
+                detail=err_detail,
+            )
+            self._raise_checkpoint(
+                mission_id=mission["id"],
+                channel_id=mission["channel_id"],
+                task_id=tid,
+                kind="decision",
+                title=f"总控审查异常，需老板确认：{task['title']}",
+                summary=f"{err_detail}\n为防止未审代码误放行，请决定重新触发总控审查或由你人工裁决。",
+                options=[
+                    {
+                        "id": "retry_review",
+                        "label": "重试总控审查",
+                        "description": "保留当前代码不变，重新调用总控审查（不重跑开发）",
+                        "recommended": True,
+                    },
+                    {
+                        "id": "approve",
+                        "label": "人工检查无误，直接通过",
+                        "description": "标记该子任务完成并推进下游",
+                        "recommended": False,
+                    },
+                    {
+                        "id": "reject",
+                        "label": "打回修改",
+                        "description": "附带下方意见回喂开发 Agent 续修",
+                        "recommended": False,
+                    },
+                ],
+                blocking=False,
+            )
+            return
 
         if verdict == "reject":
+            summary = summary or "总控审查未通过，请按批注修改。"
             raw_comments = parsed.get("comments") if isinstance(parsed, dict) and isinstance(parsed.get("comments"), list) else []
             req_next_eff = str((parsed or {}).get("next_effort") or "").strip() or step_up_effort(
                 task.get("planned_effort") or task.get("effort_used") or "low",
@@ -1413,8 +1820,10 @@ class ChiefOfStaffService:
             )
             return
 
-        # Default: approve
+        # Verified approve
+        summary = summary or "总控审查通过。"
         with db_session() as conn:
+            _mark_task_review_comments_resolved(conn, tid)
             conn.execute(
                 "UPDATE tasks SET status = 'done', updated_at = ? WHERE id = ?",
                 (utc_now(), tid),
@@ -1450,7 +1859,8 @@ class ChiefOfStaffService:
     ) -> None:
         tid = task["id"]
         new_rejects = int(task.get("reject_count") or 0) + 1
-        max_rej = int(mission.get("max_reject_per_task") or 2)
+        raw_max_rej = mission.get("max_reject_per_task")
+        max_rej = 2 if raw_max_rej is None else int(raw_max_rej)
 
         items_to_save = list(comments[:12])
         if summary:
@@ -1559,6 +1969,31 @@ class ChiefOfStaffService:
             blocking=False,
         )
 
+    def _has_unmet_mission_deps(self, task: dict[str, Any], task_by_id: dict[str, dict[str, Any]]) -> bool:
+        """Mission DAG requires upstream dependencies to be strictly `done` (never bypassing review/boss sign-off)."""
+        deps = task.get("depends_on") or []
+        if not deps:
+            return False
+        external_deps: list[str] = []
+        for dep_id in deps:
+            if dep_id in task_by_id:
+                if task_by_id[dep_id]["status"] != "done":
+                    return True
+            else:
+                external_deps.append(dep_id)
+        if external_deps:
+            with db_session() as conn:
+                placeholders = ",".join("?" for _ in external_deps)
+                rows = conn.execute(
+                    f"SELECT id, status FROM tasks WHERE id IN ({placeholders})",
+                    external_deps,
+                ).fetchall()
+            found = {r["id"]: r["status"] for r in rows}
+            for ext_id in external_deps:
+                if found.get(ext_id) != "done":
+                    return True
+        return False
+
     async def _run_mission_loop(
         self,
         mission_id: str,
@@ -1651,7 +2086,9 @@ class ChiefOfStaffService:
                             (utc_now(), mission_id),
                         )
                     await self._emit_mission(mission_id)
-                    can_proceed = await self._plan_mission_tasks(detail, chief, ch)
+                    can_proceed = await self._plan_mission_tasks(detail, chief, ch, stop_ev=ev)
+                    if ev.is_set():
+                        return
                     await self._emit_mission(mission_id)
                     if not can_proceed:
                         with db_session() as conn:
@@ -1665,6 +2102,7 @@ class ChiefOfStaffService:
 
                 # Refresh tasks & checkpoints
                 tasks = detail["tasks"]
+                task_by_id = {t["id"]: t for t in tasks}
                 cp_task_ids = {c["task_id"] for c in pending_cps if c["task_id"]}
 
                 # Step B: Review any newly finished (`in_review`) or `blocked` tasks not already waiting on Boss
@@ -1681,17 +2119,19 @@ class ChiefOfStaffService:
                         if ev.is_set():
                             return
                         await self._review_completed_task(detail, chief, ch, rt)
+                    if ev.is_set():
+                        return
                     await self._emit_mission(mission_id)
                     continue
 
-                # Step C: Dispatch ready `todo` tasks (parallel up to 2, honoring non-blocking checkpoints!)
+                # Step C: Dispatch ready `todo` tasks (parallel up to 2, strictly awaiting `done` upstream deps)
                 ready_todos: list[dict[str, Any]] = []
                 for t in tasks:
                     if t["status"] != "todo" or t["id"] in cp_task_ids:
                         continue
                     if t["id"] in orchestrator._active_task_ids:
                         continue
-                    if orchestrator.get_unmet_dependencies(t["id"]):
+                    if self._has_unmet_mission_deps(t, task_by_id):
                         continue
                     ready_todos.append(t)
 
@@ -1722,6 +2162,7 @@ class ChiefOfStaffService:
                     await self._emit_mission(mission_id)
 
                     before_log_id = self._latest_usage_log_id()
+                    batch_agent_ids = [bt["assigned_to_agent_id"] for bt in batch]
 
                     async def _exec_one(bt: dict[str, Any]) -> None:
                         eff = clamp_effort(
@@ -1749,14 +2190,22 @@ class ChiefOfStaffService:
                             await orchestrator.emit(detail["channel_id"], "task_updated", {"task": t_upd})
 
                     await asyncio.gather(*[_exec_one(bt) for bt in batch])
-                    worker_net = self._sum_usage_since(before_log_id, detail["channel_id"])
+                    worker_net = self._sum_usage_since(
+                        before_log_id,
+                        detail["channel_id"],
+                        agent_ids=batch_agent_ids,
+                    )
                     if worker_net > 0:
                         self._add_tokens_used(mission_id, worker_net)
+                    if ev.is_set():
+                        return
                     await self._emit_mission(mission_id)
                     continue
 
                 # Step D: No ready tasks & nothing left to review
                 if pending_cps:
+                    if ev.is_set():
+                        return
                     with db_session() as conn:
                         conn.execute(
                             "UPDATE missions SET status = 'waiting_boss', updated_at = ? WHERE id = ?",
@@ -1765,11 +2214,38 @@ class ChiefOfStaffService:
                     await self._emit_mission(mission_id)
                     return
 
-                if any(t["status"] == "running" for t in tasks):
-                    await asyncio.sleep(0.5)
+                running_tasks = [t for t in tasks if t["status"] == "running"]
+                if running_tasks:
+                    actively_running = [t for t in running_tasks if t["id"] in orchestrator._active_task_ids]
+                    if actively_running:
+                        await asyncio.sleep(0.5)
+                        continue
+                    # Recover orphaned zombie `running` tasks (e.g., after crash/restart) instead of spinning forever
+                    recovered_rows: list[dict[str, Any]] = []
+                    now_rec = utc_now()
+                    with db_session() as conn:
+                        for zt in running_tasks:
+                            conn.execute(
+                                "UPDATE tasks SET status = 'todo', updated_at = ? WHERE id = ?",
+                                (now_rec, zt["id"]),
+                            )
+                            recovered_rows.append(
+                                _enrich_task_row(conn.execute("SELECT * FROM tasks WHERE id = ?", (zt["id"],)).fetchone())
+                            )
+                    for rr in recovered_rows:
+                        await orchestrator.emit(detail["channel_id"], "task_updated", {"task": rr})
+                    self._add_event(
+                        mission_id=mission_id,
+                        channel_id=detail["channel_id"],
+                        event_type="zombie_recovered",
+                        actor="chief",
+                        title=f"检测到 {len(recovered_rows)} 个僵尸运行任务，已自动重置重派",
+                    )
                     continue
 
                 if not all(t["status"] == "done" for t in tasks):
+                    if ev.is_set():
+                        return
                     with db_session() as conn:
                         conn.execute(
                             "UPDATE missions SET status = 'paused', last_error = ?, updated_at = ? WHERE id = ?",
@@ -1779,6 +2255,8 @@ class ChiefOfStaffService:
                     return
 
                 # All tasks done! Generate 1-Minute Executive Digest & either ask final merge sign-off or complete.
+                if ev.is_set():
+                    return
                 digest = self.generate_digest(mission_id)
                 has_branches = any(bool(t.get("branch_name")) for t in tasks)
                 if detail["autonomy_level"] != "autonomous" and has_branches:
@@ -1845,12 +2323,13 @@ class ChiefOfStaffService:
         except asyncio.CancelledError:
             return
         except Exception as exc:
-            with db_session() as conn:
-                conn.execute(
-                    "UPDATE missions SET status = 'failed', last_error = ?, updated_at = ? WHERE id = ?",
-                    (str(exc)[:1000], utc_now(), mission_id),
-                )
-            await self._emit_mission(mission_id)
+            if not ev.is_set():
+                with db_session() as conn:
+                    conn.execute(
+                        "UPDATE missions SET status = 'failed', last_error = ?, updated_at = ? WHERE id = ?",
+                        (str(exc)[:1000], utc_now(), mission_id),
+                    )
+                await self._emit_mission(mission_id)
         finally:
             cur = asyncio.current_task()
             if self._running_missions.get(mission_id) is cur:
