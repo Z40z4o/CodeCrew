@@ -1,6 +1,7 @@
 import type {
   Agent,
   Channel,
+  DiffCommentItem,
   EffortType,
   EngineType,
   IntegrationItem,
@@ -248,11 +249,20 @@ export const api = {
   reviewTask: (
     taskId: string,
     action: "approve" | "approve_merge" | "reject",
-    comment: string
+    comment: string,
+    opts?: {
+      comments?: DiffCommentItem[];
+      auto_rerun?: boolean;
+    }
   ) =>
     req<TaskItem>(`/api/tasks/${taskId}/review`, {
       method: "POST",
-      body: JSON.stringify({ action, comment }),
+      body: JSON.stringify({
+        action,
+        comment,
+        comments: opts?.comments || [],
+        auto_rerun: Boolean(opts?.auto_rerun),
+      }),
     }),
 
   // Memories
@@ -307,6 +317,7 @@ export const api = {
       codex_models: string[];
       codex_model_efforts: Record<string, EffortType[]>;
       agy_models: string[];
+      claude_models?: string[];
     }>("/api/usage/refresh-models", { method: "POST" }),
   getOrchestratorConfig: () => req<OrchestratorConfig>("/api/usage/orchestrator"),
   updateOrchestratorConfig: (payload: OrchestratorConfig) =>

@@ -235,7 +235,7 @@ async def rerun_task_gates(task_id: str):
 
     workdir = task["worktree_path"] or ch["workspace_path"] or ""
     gates_ok, gate_results, fail_text = await run_quality_gates(workdir, gates)
-    git_diff = capture_worktree_diff(workdir) if workdir else (task["git_diff"] or "")
+    git_diff = capture_worktree_diff(workdir, ch["workspace_path"] or "") if workdir else (task["git_diff"] or "")
     new_status = "in_review" if gates_ok else "blocked"
     handoff = _build_handoff_packet(
         git_diff=git_diff,
@@ -352,16 +352,78 @@ async def review_task(task_id: str, body: TaskReviewRequest):
     else:
         new_status = "todo"
 
+    now = utc_now()
+    next_comments_json: str | None = None
+    if body.action == "reject" and body.comments:
+        try:
+            existing_comments = json.loads(
+                (row["review_comments_json"] if "review_comments_json" in row.keys() else "[]") or "[]"
+            )
+            if not isinstance(existing_comments, list):
+                existing_comments = []
+        except Exception:
+            existing_comments = []
+        for c in body.comments:
+            existing_comments.append(
+                {
+                    "file": c.file.strip(),
+                    "line": int(c.line),
+                    "side": c.side,
+                    "code_snippet": (c.code_snippet or "")[:300],
+                    "comment": c.comment.strip(),
+                    "resolved": False,
+                    "created_at": c.created_at or now,
+                }
+            )
+        next_comments_json = json.dumps(existing_comments[-80:], ensure_ascii=False)
+    elif new_status == "done":
+        try:
+            existing_comments = json.loads(
+                (row["review_comments_json"] if "review_comments_json" in row.keys() else "[]") or "[]"
+            )
+            if isinstance(existing_comments, list) and existing_comments:
+                for item in existing_comments:
+                    if isinstance(item, dict):
+                        item["resolved"] = True
+                next_comments_json = json.dumps(existing_comments, ensure_ascii=False)
+        except Exception:
+            next_comments_json = None
+
     with db_session() as conn:
-        conn.execute(
-            "UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?",
-            (new_status, utc_now(), task_id),
-        )
+        if next_comments_json is not None:
+            conn.execute(
+                "UPDATE tasks SET status = ?, review_comments_json = ?, updated_at = ? WHERE id = ?",
+                (new_status, next_comments_json, now, task_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?",
+                (new_status, now, task_id),
+            )
         updated = _enrich_task_row(conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone())
 
     await orchestrator.emit(updated["channel_id"], "task_updated", {"task": updated})
-    note = f"任务 `{updated['title']}` ({task_id}) 验收结果：**{new_status}**{merge_note}" + (
-        f" — {body.comment}" if body.comment else ""
+    line_comment_md = ""
+    if body.action == "reject" and body.comments:
+        bullet_lines = [
+            f"- `{c.file}:L{c.line}` — {c.comment.strip()}" for c in body.comments[:12]
+        ]
+        if len(body.comments) > 12:
+            bullet_lines.append(f"- ...（共 {len(body.comments)} 条行级批注）")
+        line_comment_md = "\n" + "\n".join(bullet_lines)
+    auto_rerun_note = ""
+    should_auto_rerun = (
+        body.action == "reject"
+        and body.auto_rerun
+        and task_id not in orchestrator._active_task_ids
+        and bool(ch and ch["workspace_path"])
+    )
+    if should_auto_rerun:
+        auto_rerun_note = "（已自动回喂 Agent 原工作区续修）"
+    note = (
+        f"任务 `{updated['title']}` ({task_id}) 验收结果：**{new_status}**{merge_note}{auto_rerun_note}"
+        + (f" — {body.comment}" if body.comment else "")
+        + line_comment_md
     )
     msg = orchestrator.insert_message(
         channel_id=updated["channel_id"],
@@ -372,6 +434,9 @@ async def review_task(task_id: str, body: TaskReviewRequest):
         task_id=task_id,
     )
     await orchestrator.emit(updated["channel_id"], "message", {"message": msg})
+    if should_auto_rerun:
+        orchestrator._active_task_ids.add(task_id)
+        asyncio.create_task(_run_task_bg(task_id, force=True))
     if new_status == "done":
         if updated["channel_id"] in orchestrator._active_dag_channels:
             dag_pm, dag_iters = orchestrator._active_dag_channels[updated["channel_id"]]

@@ -4,7 +4,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 
-EngineType = Literal["codex", "antigravity", "openai_compat", "mock"]
+EngineType = Literal["codex", "antigravity", "claude_code", "openai_compat", "mock"]
 EffortType = Literal["none", "low", "medium", "high", "xhigh", "max", "ultra"]
 ChannelType = Literal["group", "dm"]
 SandboxModeType = Literal["local_worktree", "docker_sandbox", "remote_sandbox"]
@@ -191,10 +191,22 @@ class TaskRunRequest(BaseModel):
     force: bool = False
 
 
+class DiffCommentItem(BaseModel):
+    file: str = Field(..., min_length=1, max_length=260)
+    line: int = Field(default=1, ge=0)
+    side: Literal["new", "old", "file"] = "new"
+    code_snippet: str = ""
+    comment: str = Field(..., min_length=1, max_length=2000)
+    resolved: bool = False
+    created_at: str = ""
+
+
 class TaskReviewRequest(BaseModel):
     action: Literal["approve", "approve_merge", "reject"]
     reviewer_id: str = "user"
     comment: str = ""
+    comments: list[DiffCommentItem] = Field(default_factory=list)
+    auto_rerun: bool = False
 
 
 class TaskCrossReviewRequest(BaseModel):
@@ -219,6 +231,7 @@ class TaskOut(BaseModel):
     gate_results: list[dict] = Field(default_factory=list)
     handoff: dict = Field(default_factory=dict)
     depends_on: list[str] = Field(default_factory=list)
+    review_comments: list[dict] = Field(default_factory=list)
     created_at: str
     updated_at: str
 

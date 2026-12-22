@@ -23,24 +23,37 @@ from .quality_gate_service import run_quality_gates
 from .runners import get_runner
 from .runners.agy_runner import _parse_agy_stream_event, compact_agy_conversation
 from .runners.base import RunnerRequest, RunnerResult
+from .runners.claude_code_runner import parse_claude_stream_event
 from .sandbox_service import dispatch_remote_sandbox, run_docker_check
 from .spec_service import get_spec_context_for_work
 from .workspace_service import capture_worktree_diff, prepare_task_worktree
 
-_DIFF_FILE_RE = re.compile(r"^(?:M|A|D|R|\?\?)\s+(.+)$", re.MULTILINE)
+_DIFF_FILE_RE = re.compile(r"^(?:M|A|D|R\d*|\?\?)\s+(.+)$", re.MULTILINE)
+_DIFF_HEADER_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$")
 
 
 def _extract_changed_files(git_diff: str) -> list[str]:
     if not git_diff or git_diff.startswith("(工作区无代码变更"):
         return []
     files: list[str] = []
+    in_diff = False
     for line in git_diff.splitlines():
         if line.startswith("=== GIT DIFF ==="):
-            break
-        m = _DIFF_FILE_RE.match(line.strip())
-        if m:
-            files.append(m.group(1).strip())
-    return files[:30]
+            in_diff = True
+            continue
+        if not in_diff:
+            m = _DIFF_FILE_RE.match(line.strip())
+            if m:
+                fname = m.group(1).strip().split("\t")[-1].strip()
+                if fname and fname not in files:
+                    files.append(fname)
+        else:
+            mh = _DIFF_HEADER_RE.match(line.strip())
+            if mh:
+                fname = mh.group(2).strip()
+                if fname and fname not in files:
+                    files.append(fname)
+    return files[:40]
 
 
 def _build_handoff_packet(
@@ -91,6 +104,24 @@ def _extract_chat_stream_preview(engine: str, raw_line: str) -> tuple[str, bool]
                             return str(item["text"]), True
                         if itype == "command_execution" and item.get("command"):
                             return f"[执行] {str(item['command'])[:80]}\n", False
+            except Exception:
+                pass
+        return "", False
+
+    if engine == "claude_code":
+        if s.startswith("{") and s.endswith("}"):
+            try:
+                ev = json.loads(s)
+                if isinstance(ev, dict):
+                    parsed = parse_claude_stream_event(ev)
+                    if parsed["final_result"]:
+                        return str(parsed["final_result"]), True
+                    if parsed["assistant_text"]:
+                        return str(parsed["assistant_text"]), True
+                    if parsed["text_delta"]:
+                        return str(parsed["text_delta"]), False
+                    if parsed["tool_notices"]:
+                        return "\n".join(parsed["tool_notices"]) + "\n", False
             except Exception:
                 pass
         return "", False
@@ -150,10 +181,15 @@ def classify_cli_error(raw_error: str, engine: str = "") -> dict[str, str]:
             "auth required",
         )
     ):
+        cli_login_cmd = (
+            "agy"
+            if engine == "antigravity"
+            else ("claude" if engine == "claude_code" else "codex")
+        )
         return {
             "kind": "auth_required",
             "title": "CLI 未登录或凭据失效",
-            "hint": f"请在本机终端运行 `{ 'agy' if engine == 'antigravity' else 'codex' }` 完成账号登录后重试。",
+            "hint": f"请在本机终端运行 `{cli_login_cmd}` 完成账号登录后重试。",
             "raw": raw[-1200:],
         }
     if any(
@@ -232,6 +268,10 @@ def _enrich_task_row(row: Any) -> dict[str, Any]:
         d["depends_on"] = json.loads(d.get("depends_on_json") or "[]")
     except Exception:
         d["depends_on"] = []
+    try:
+        d["review_comments"] = json.loads(d.get("review_comments_json") or "[]")
+    except Exception:
+        d["review_comments"] = []
     return d
 
 BroadcastFn = Callable[[str, dict[str, Any]], Coroutine[Any, Any, None]]
@@ -284,9 +324,9 @@ def _should_rotate_claude_session(
     updated_at: str,
 ) -> bool:
     """Rotates bloated Claude sessions once Anthropic's 5-min prompt cache has expired to avoid 100k+ uncached bills."""
-    if not prev_sess_id or engine != "antigravity":
+    if not prev_sess_id or engine not in ("antigravity", "claude_code"):
         return False
-    if "claude" not in (model or "").lower():
+    if engine == "antigravity" and "claude" not in (model or "").lower():
         return False
     if prev_cum_in < CLAUDE_ROTATE_MIN_TOKENS:
         return False
@@ -1960,10 +2000,36 @@ class ChannelOrchestrator:
                                 if persistent_mode
                                 else ""
                             )
+                            unresolved_comments: list[dict[str, Any]] = []
+                            try:
+                                raw_rc = json.loads(
+                                    (task["review_comments_json"] if "review_comments_json" in task.keys() else "[]")
+                                    or "[]"
+                                )
+                                if isinstance(raw_rc, list):
+                                    unresolved_comments = [
+                                        c for c in raw_rc if isinstance(c, dict) and not c.get("resolved")
+                                    ]
+                            except Exception:
+                                unresolved_comments = []
+                            review_feedback_block = ""
+                            if unresolved_comments:
+                                lines_fb = ["【行级 Diff 审查打回批注 — 请优先逐条精准修复】"]
+                                for idx_c, c in enumerate(unresolved_comments[:25], 1):
+                                    f_name = str(c.get("file") or "").strip()
+                                    l_no = int(c.get("line") or 0)
+                                    side = str(c.get("side") or "new")
+                                    snip = str(c.get("code_snippet") or "").strip()
+                                    body = str(c.get("comment") or "").strip()
+                                    loc = f"{f_name}:L{l_no} ({side})" if l_no > 0 else f_name
+                                    snip_part = f" | 代码: `{snip[:120]}`" if snip else ""
+                                    lines_fb.append(f"{idx_c}. {loc}{snip_part}\n   修改要求: {body}")
+                                review_feedback_block = "\n".join(lines_fb) + "\n\n"
                             iter_prompt = (
                                 f"{work_rules_block}"
                                 f"{spec_block}"
                                 f"{delta_block}"
+                                f"{review_feedback_block}"
                                 f"【工程任务单 {task_id}】\n"
                                 f"标题: {task['title']}\n"
                                 f"详细要求:\n{task['description']}\n\n"
@@ -2073,7 +2139,7 @@ class ChannelOrchestrator:
                         if res.error:
                             final_logs_parts.append(f"[ERROR] {res.error}")
 
-                        git_diff = capture_worktree_diff(worktree_path)
+                        git_diff = capture_worktree_diff(worktree_path, workspace_path)
                         if not res.ok:
                             break
 
@@ -2133,23 +2199,57 @@ class ChannelOrchestrator:
             )
 
             with db_session() as conn:
-                conn.execute(
-                    """
-                    UPDATE tasks
-                    SET status = ?, git_diff = ?, cli_logs = ?,
-                        gate_results_json = ?, handoff_json = ?, updated_at = ?
-                    WHERE id = ?
-                    """,
-                    (
-                        new_status,
-                        git_diff,
-                        final_logs[-40000:],
-                        json.dumps(gate_results, ensure_ascii=False),
-                        json.dumps(handoff, ensure_ascii=False),
-                        utc_now(),
-                        task_id,
-                    ),
-                )
+                resolved_comments_json = None
+                if new_status == "in_review":
+                    cur_rc_row = conn.execute(
+                        "SELECT review_comments_json FROM tasks WHERE id = ?", (task_id,)
+                    ).fetchone()
+                    try:
+                        rc_list = json.loads((cur_rc_row["review_comments_json"] if cur_rc_row else "[]") or "[]")
+                        if isinstance(rc_list, list) and any(not c.get("resolved") for c in rc_list if isinstance(c, dict)):
+                            for c in rc_list:
+                                if isinstance(c, dict):
+                                    c["resolved"] = True
+                            resolved_comments_json = json.dumps(rc_list, ensure_ascii=False)
+                    except Exception:
+                        resolved_comments_json = None
+                if resolved_comments_json is not None:
+                    conn.execute(
+                        """
+                        UPDATE tasks
+                        SET status = ?, git_diff = ?, cli_logs = ?,
+                            gate_results_json = ?, handoff_json = ?, review_comments_json = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            new_status,
+                            git_diff,
+                            final_logs[-40000:],
+                            json.dumps(gate_results, ensure_ascii=False),
+                            json.dumps(handoff, ensure_ascii=False),
+                            resolved_comments_json,
+                            utc_now(),
+                            task_id,
+                        ),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE tasks
+                        SET status = ?, git_diff = ?, cli_logs = ?,
+                            gate_results_json = ?, handoff_json = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            new_status,
+                            git_diff,
+                            final_logs[-40000:],
+                            json.dumps(gate_results, ensure_ascii=False),
+                            json.dumps(handoff, ensure_ascii=False),
+                            utc_now(),
+                            task_id,
+                        ),
+                    )
                 updated_row = _enrich_task_row(
                     conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
                 )

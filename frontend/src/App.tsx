@@ -381,6 +381,7 @@ export default function App() {
           sessions={sessions}
           agyModels={health?.agy_models || []}
           codexModels={health?.codex_models || []}
+          claudeModels={health?.claude_models || []}
           codexModelEfforts={health?.codex_model_efforts || {}}
           isRunning={isRunning}
           queuedCount={queuedCount}
@@ -416,6 +417,7 @@ export default function App() {
           sessions={sessions}
           agyModels={health?.agy_models || []}
           codexModels={health?.codex_models || []}
+          claudeModels={health?.claude_models || []}
           codexModelEfforts={health?.codex_model_efforts || {}}
           liveLogs={liveLogs}
           selectedTaskId={selectedTaskId}
@@ -475,6 +477,7 @@ export default function App() {
         <NewAgentModal
           agyModels={health?.agy_models || []}
           codexModels={health?.codex_models || []}
+          claudeModels={health?.claude_models || []}
           codexModelEfforts={health?.codex_model_efforts || {}}
           onClose={() => setShowNewAgent(false)}
           onCreate={async (payload) => {

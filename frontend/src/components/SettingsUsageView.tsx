@@ -76,6 +76,7 @@ export function SettingsUsageView({
 
   const agyModels = health?.agy_models || [];
   const codexModels = health?.codex_models || [];
+  const claudeModels = health?.claude_models || [];
   const codexModelEfforts = health?.codex_model_efforts || {};
 
   const groupChannels = channels.filter((c) => c.type === "group");
@@ -211,6 +212,7 @@ export function SettingsUsageView({
             >
               <option value="antigravity">antigravity (agy CLI)</option>
               <option value="codex">codex CLI</option>
+              <option value="claude_code">Claude Code CLI</option>
               <option value="mock">mock</option>
             </select>
             <ModelSelector
@@ -219,6 +221,7 @@ export function SettingsUsageView({
               onChange={(val) => setOrch({ ...orch, model: val })}
               agyModels={agyModels}
               codexModels={codexModels}
+              claudeModels={claudeModels}
               className="h-9 px-2.5 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3]"
             />
             <EffortSelector
@@ -302,7 +305,7 @@ export function SettingsUsageView({
                 <PlugZap className="w-3.5 h-3.5" />{" "}
                 {mcpLoading
                   ? tr("正在注册...", "Registering...")
-                  : tr("一键注册到 AGY & Codex CLI", "Register in AGY & Codex CLI")}
+                  : tr("一键注册到 AGY / Codex / Claude CLI", "Register in AGY / Codex / Claude CLI")}
               </button>
             </div>
           </div>
@@ -615,13 +618,14 @@ export function SettingsUsageView({
                     setEditing({
                       ...editing,
                       engine: nextEngine,
-                      model: getDefaultModelForEngine(nextEngine, agyModels, codexModels),
+                      model: getDefaultModelForEngine(nextEngine, agyModels, codexModels, claudeModels),
                     });
                   }}
                   className="h-9 px-2.5 rounded-lg bg-white border border-[#DEE0E3]"
                 >
                   <option value="antigravity">antigravity (agy CLI)</option>
                   <option value="codex">codex CLI</option>
+                  <option value="claude_code">Claude Code CLI</option>
                   <option value="openai_compat">openai_compat</option>
                   <option value="mock">{tr("mock (离线测试)", "mock (offline)")}</option>
                 </select>
@@ -638,6 +642,7 @@ export function SettingsUsageView({
                   }}
                   agyModels={agyModels}
                   codexModels={codexModels}
+                  claudeModels={claudeModels}
                   className="h-9 px-2.5 rounded-lg bg-white border border-[#DEE0E3]"
                 />
                 <EffortSelector
@@ -909,7 +914,8 @@ export function SettingsUsageView({
                   <div className="text-[#646A73]">{tr("本地 CLI 环境", "Local CLI Runtime")}</div>
                   <div className="text-[12px] text-[#1F2329] mt-1.5 font-mono">
                     agy: {health?.agy_version || tr("无", "N/A")} · codex:{" "}
-                    {health?.codex_version?.replace("codex-cli ", "") || tr("无", "N/A")}
+                    {health?.codex_version?.replace("codex-cli ", "") || tr("无", "N/A")} · claude:{" "}
+                    {health?.claude_version || tr("无", "N/A")}
                   </div>
                 </div>
               </div>

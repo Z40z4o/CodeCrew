@@ -12,10 +12,12 @@ from ..config import (
     DEFAULT_PROJECTS_ROOT,
     hidden_subprocess_kwargs,
     list_agy_models,
+    list_claude_models,
     list_codex_model_efforts,
     list_codex_models,
     refresh_model_caches,
     resolve_agy_bin,
+    resolve_claude_bin,
     resolve_codex_bin,
 )
 from ..database import db_session
@@ -178,12 +180,29 @@ def _probe_cli_versions(force: bool = False) -> dict:
                 agy_version = proc.stdout.strip()
         except Exception:
             pass
+    claude_bin = resolve_claude_bin()
+    claude_version = None
+    if claude_bin:
+        try:
+            proc = subprocess.run(
+                [claude_bin, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                **hidden_subprocess_kwargs(),
+            )
+            if proc.returncode == 0:
+                claude_version = proc.stdout.strip()
+        except Exception:
+            pass
     docker_info = check_docker_available()
     data = {
         "codex_bin": codex_bin,
         "codex_version": codex_version,
         "agy_bin": agy_bin,
         "agy_version": agy_version,
+        "claude_bin": claude_bin,
+        "claude_version": claude_version,
         "docker": docker_info,
     }
     _HEALTH_PROBE_CACHE = (now, data)
@@ -198,6 +217,7 @@ def get_system_health():
         "codex_models": list_codex_models(),
         "codex_model_efforts": list_codex_model_efforts(),
         "agy_models": list_agy_models(),
+        "claude_models": list_claude_models(),
         "agy_sdk": has_agy_sdk(),
         "default_projects_root": str(DEFAULT_PROJECTS_ROOT),
         "default_drive_root": str(DEFAULT_DRIVE_SYNC_ROOT),

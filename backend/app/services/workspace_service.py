@@ -57,17 +57,129 @@ def prepare_task_worktree(workspace_path: str, task_id: str) -> tuple[str, str]:
     return branch_name, str(wt_dir)
 
 
-def capture_worktree_diff(worktree_path: str) -> str:
+_SKIP_UNTRACKED_DIRS = {".git", ".worktrees", "node_modules", ".venv", "__pycache__", "dist", "build"}
+
+
+def _detect_base_branch(wt: Path, base_workspace_path: str = "") -> str:
+    if base_workspace_path:
+        ws = Path(base_workspace_path)
+        if ws.exists() and (ws / ".git").exists():
+            rc, name = _run_git(ws, ["rev-parse", "--abbrev-ref", "HEAD"])
+            if rc == 0 and name and name != "HEAD":
+                return name
+    for cand in ("main", "master"):
+        rc, _ = _run_git(wt, ["rev-parse", "--verify", cand])
+        if rc == 0:
+            return cand
+    return ""
+
+
+def _synthesize_untracked_file_diff(wt: Path, rel_path: str, max_file_bytes: int = 65536) -> str:
+    target = wt / rel_path
+    if not target.is_file():
+        return ""
+    norm = rel_path.replace("\\", "/")
+    parts_set = set(norm.split("/"))
+    if parts_set & _SKIP_UNTRACKED_DIRS:
+        return ""
+    try:
+        raw = target.read_bytes()
+    except OSError:
+        return ""
+    if b"\x00" in raw[:4096]:
+        return (
+            f"diff --git a/{norm} b/{norm}\n"
+            f"new file mode 100644\n"
+            f"Binary file ({len(raw)} bytes)\n"
+        )
+    truncated = len(raw) > max_file_bytes
+    text = raw[:max_file_bytes].decode("utf-8", errors="replace")
+    lines = text.splitlines()
+    if truncated:
+        lines.append(f"... (truncated at {max_file_bytes} bytes)")
+    if not lines:
+        return (
+            f"diff --git a/{norm} b/{norm}\n"
+            f"new file mode 100644\n"
+            f"--- /dev/null\n"
+            f"+++ b/{norm}\n"
+        )
+    body = "\n".join(f"+{ln}" for ln in lines)
+    return (
+        f"diff --git a/{norm} b/{norm}\n"
+        f"new file mode 100644\n"
+        f"--- /dev/null\n"
+        f"+++ b/{norm}\n"
+        f"@@ -0,0 +1,{len(lines)} @@\n"
+        f"{body}\n"
+    )
+
+
+def capture_worktree_diff(worktree_path: str, base_workspace_path: str = "") -> str:
+    """
+    Captures full unified diff for a task worktree against the merge-base with the main branch,
+    covering committed branch changes, staged/unstaged working-tree edits, AND newly created untracked files.
+    """
     wt = Path(worktree_path)
     if not wt.exists():
         return ""
-    _, status = _run_git(wt, ["status", "--short"])
-    _, diff = _run_git(wt, ["diff"])
-    parts = []
-    if status:
-        parts.append("=== GIT STATUS ===\n" + status)
-    if diff:
-        parts.append("=== GIT DIFF ===\n" + diff[:24000])
+
+    status_lines: list[str] = []
+    diff_chunks: list[str] = []
+
+    base_branch = _detect_base_branch(wt, base_workspace_path)
+    rc_cur, cur_branch = _run_git(wt, ["rev-parse", "--abbrev-ref", "HEAD"])
+    base_ref = ""
+    if base_branch and rc_cur == 0 and cur_branch and cur_branch != base_branch:
+        rc_mb, mb = _run_git(wt, ["merge-base", base_branch, "HEAD"])
+        if rc_mb == 0 and mb:
+            base_ref = mb
+
+    if base_ref:
+        rc_ns, ns_out = _run_git(wt, ["diff", "--name-status", base_ref])
+        if rc_ns == 0 and ns_out:
+            for ln in ns_out.splitlines():
+                if ln.strip():
+                    status_lines.append(ln.strip())
+        rc_d, d_out = _run_git(wt, ["diff", "--no-color", base_ref])
+        if rc_d == 0 and d_out:
+            diff_chunks.append(d_out)
+    else:
+        _, st = _run_git(wt, ["status", "--short"])
+        if st:
+            for ln in st.splitlines():
+                if ln.strip() and not ln.strip().startswith("??"):
+                    status_lines.append(ln.strip())
+        _, d_head = _run_git(wt, ["diff", "--no-color", "HEAD"])
+        if d_head:
+            diff_chunks.append(d_head)
+        else:
+            _, d_wt = _run_git(wt, ["diff", "--no-color"])
+            if d_wt:
+                diff_chunks.append(d_wt)
+
+    # Include newly created untracked files as proper unified diffs so reviewers can annotate them line-by-line
+    rc_un, un_out = _run_git(wt, ["ls-files", "--others", "--exclude-standard"])
+    if rc_un == 0 and un_out:
+        for rel in un_out.splitlines():
+            rel = rel.strip().replace("\\", "/")
+            if not rel:
+                continue
+            if set(rel.split("/")) & _SKIP_UNTRACKED_DIRS:
+                continue
+            status_lines.append(f"?? {rel}")
+            synth = _synthesize_untracked_file_diff(wt, rel)
+            if synth:
+                diff_chunks.append(synth)
+
+    dedup_status = list(dict.fromkeys(status_lines))
+    combined_diff = "\n".join(c.rstrip("\n") for c in diff_chunks if c.strip())
+
+    parts: list[str] = []
+    if dedup_status:
+        parts.append("=== GIT STATUS ===\n" + "\n".join(dedup_status))
+    if combined_diff:
+        parts.append("=== GIT DIFF ===\n" + combined_diff[:80000])
     if not parts:
         return "(工作区无代码变更)"
     return "\n\n".join(parts)

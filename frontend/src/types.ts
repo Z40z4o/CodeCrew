@@ -1,4 +1,4 @@
-export type EngineType = "codex" | "antigravity" | "openai_compat" | "mock";
+export type EngineType = "codex" | "antigravity" | "claude_code" | "openai_compat" | "mock";
 export type EffortType = "none" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 export type ChannelType = "group" | "dm";
 export type SandboxModeType = "local_worktree" | "docker_sandbox" | "remote_sandbox";
@@ -104,6 +104,16 @@ export interface Message {
   channel_name?: string;
 }
 
+export interface DiffCommentItem {
+  file: string;
+  line: number;
+  side: "new" | "old" | "file";
+  code_snippet?: string;
+  comment: string;
+  resolved?: boolean;
+  created_at?: string;
+}
+
 export interface TaskItem {
   id: string;
   channel_id: string;
@@ -122,6 +132,7 @@ export interface TaskItem {
   gate_results?: GateResultItem[];
   handoff?: HandoffPacket;
   depends_on?: string[];
+  review_comments?: DiffCommentItem[];
   created_at: string;
   updated_at: string;
 }
@@ -201,6 +212,9 @@ export interface SystemHealth {
   agy_bin: string | null;
   agy_version?: string | null;
   agy_models?: string[];
+  claude_bin?: string | null;
+  claude_version?: string | null;
+  claude_models?: string[];
   agy_sdk: boolean;
   docker?: { installed: boolean; version: string | null };
   default_projects_root?: string;
@@ -228,5 +242,6 @@ export interface McpRegisterResult {
   mcp_url: string;
   agy: { installed: boolean; ok: boolean; detail: string };
   codex: { installed: boolean; ok: boolean; detail: string };
+  claude?: { installed: boolean; ok: boolean; detail: string };
   port_warning?: string;
 }

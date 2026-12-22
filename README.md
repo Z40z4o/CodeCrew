@@ -2,7 +2,7 @@
 
 # AI Company Hub
 
-**A local-first, Feishu-style desktop hub to orchestrate multiple AI agents — Codex CLI, Antigravity CLI, OpenAI-compatible APIs, and external MCP clients — in one unified engineering workspace.**
+**A local-first, Feishu-style desktop ADE (Agentic Development Environment) to orchestrate multiple AI agents — Claude Code CLI, Codex CLI, Antigravity CLI, OpenAI-compatible APIs, and external MCP clients — in one unified engineering workspace.**
 
 **English** | [简体中文](./README.zh-CN.md)
 
@@ -23,8 +23,8 @@ Orchestrate Claude, Codex (GPT), and Gemini side by side with persistent CLI ses
 
 ![AI Company Hub — Multi-Agent Chat Workspace](./docs/screenshots/chat-workspace-en.png)
 
-### Engineering Task Board · Git Worktree · Deterministic Quality Gates
-Every code task runs in an isolated Git Worktree branch with DAG dependency auto-chaining, zero-token L1/L2 quality gates, structured handoff packets, `git merge-tree` conflict pre-checks, and one-click merge approval.
+### Engineering Task Board · DAG Flowchart · Line-Level Diff Review
+Every code task runs in an isolated Git Worktree branch with a visual **DAG Execution Flowchart**, zero-token L1/L2 quality gates, a **Changed Files Tree + Line-Level Diff Reviewer** (click any line number to attach review comments and auto-fix in the original worktree), `git merge-tree` conflict pre-checks, and one-click merge approval.
 
 ![AI Company Hub — Task Board & Quality Gates](./docs/screenshots/task-board-gates-en.png)
 
@@ -49,10 +49,11 @@ flowchart LR
     UI <-->|"HTTP + WebSocket"| API["FastAPI Orchestrator & SQLite (WAL)"]
     MCP["External MCP Clients (e.g. WorkBuddy)"] <-->|"/mcp (7 Tools)"| API
     API --> CTX["Context Engine: Two-Tier Delta Sync + rules_hash + Pinned Context"]
-    CTX --> R1["Codex CLI (exec resume)"]
-    CTX --> R2["Antigravity CLI (agy --resume)"]
-    CTX --> R3["OpenAI-Compatible API / Offline Mock"]
-    R1 & R2 --> WT["Isolated Git Worktrees + L1/L2 Quality Gates + merge-tree Precheck"]
+    CTX --> R1["Claude Code CLI (claude --resume)"]
+    CTX --> R2["Codex CLI (exec resume)"]
+    CTX --> R3["Antigravity CLI (agy --resume)"]
+    CTX --> R4["OpenAI-Compatible API / Offline Mock"]
+    R1 & R2 & R3 --> WT["Isolated Git Worktrees + L1/L2 Gates + Line-Level Diff Review"]
 ```
 
 ---
@@ -60,7 +61,7 @@ flowchart LR
 ## Key Features
 
 ### 1. Multi-Engine Orchestration & Group/DM Collaboration
-- Mix `codex` CLI, `antigravity` (`agy`) CLI, `openai_compat` API, and offline `mock` engines freely per agent role.
+- Mix `claude_code` (Anthropic Claude Code CLI — non-intrusive, zero `~/.claude` hook pollution), `codex` CLI, `antigravity` (`agy`) CLI, `openai_compat` API, and offline `mock` engines freely per agent role.
 - Multi-channel project groups + 1-on-1 DMs, mid-conversation invite/remove, custom avatars, role prompts, per-agent memories, and global user preferences.
 - `@mention` parallel dispatch, zero-token duty routing (or dedicated Orchestrator routing), mid-stream **Queue Follow-up** & **Interrupt/Resend**, and semantic error recovery with **Retry / Switch Fallback Engine**.
 
@@ -72,7 +73,8 @@ flowchart LR
 - **Engine-Specific Cost Guards**: On-demand pruning of heavy desktop plugins for Codex, Claude 5-minute cache expiry session rotation, and worker-locked auto-compaction for long non-Claude sessions.
 
 ### 3. Closed-Loop Engineering Delivery
-- **Git Worktree Isolation**: Each task executes on its own branch/worktree without polluting `main`.
+- **Git Worktree Isolation & Visual DAG Flowchart**: Each task executes on its own branch/worktree, visualized in a stage-by-stage DAG pipeline graph showing what is Done, Running, In Review, or Blocked at a glance.
+- **File Tree & Line-Level Diff Comment-to-Fix**: Inspect complete branch + untracked diffs in a collapsible changed-files tree, click any code line to add anchored review comments, and click **Reject & Auto-Fix** to feed exact `file:line` feedback straight back to the agent's worktree session.
 - **Deterministic Quality Gates (L1/L2/L3)**: Zero-token build/lint/test checks with structured handoff packets (`changed_files`, `verification`, `risks`, `next_action`).
 - **Conflict-Free Merge Pre-Check**: Uses `git merge-tree` to detect conflicts before touching your main working tree, plus DAG dependency auto-chaining and autonomous multi-iteration mode.
 - **Living `.hub/SPEC.md` & Local Preview Server**: Built-in project spec editor, one-click local web/3D preview server, and streaming drag-and-drop uploads to `uploads/`.

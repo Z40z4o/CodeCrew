@@ -72,6 +72,7 @@ interface ChatWorkspaceProps {
   sessions: SessionItem[];
   agyModels: string[];
   codexModels: string[];
+  claudeModels?: string[];
   codexModelEfforts: Record<string, EffortType[]>;
   isRunning: boolean;
   queuedCount?: number;
@@ -131,6 +132,7 @@ export function ChatWorkspace({
   sessions,
   agyModels,
   codexModels,
+  claudeModels = [],
   codexModelEfforts,
   isRunning,
   queuedCount = 0,
@@ -342,7 +344,9 @@ export function ChatWorkspace({
       ? agyList
       : pickedAgent?.engine === "codex"
       ? codexModels
-      : Array.from(new Set([...agyList, ...codexModels]));
+      : pickedAgent?.engine === "claude_code"
+      ? claudeModels
+      : Array.from(new Set([...agyList, ...codexModels, ...claudeModels]));
 
   const SUPPORTED_INLINE_IMG_TYPES = new Set([
     "image/png",
@@ -982,7 +986,7 @@ export function ChatWorkspace({
                     disabled={isBusy}
                     onChange={(e) => {
                       const nextEng = e.target.value as EngineType;
-                      const nextModel = getDefaultModelForEngine(nextEng, agyList, codexModels);
+                      const nextModel = getDefaultModelForEngine(nextEng, agyList, codexModels, claudeModels);
                       const nextEff =
                         (nextEng === "antigravity" && extractEmbeddedEffort(nextModel)) ||
                         getAllowedEfforts(nextEng, nextModel, codexModelEfforts)[0] ||
@@ -997,6 +1001,7 @@ export function ChatWorkspace({
                   >
                     <option value="antigravity">agy</option>
                     <option value="codex">codex</option>
+                    <option value="claude_code">claude</option>
                     <option value="openai_compat">api</option>
                     <option value="mock">mock</option>
                   </select>
@@ -1012,6 +1017,7 @@ export function ChatWorkspace({
                     }}
                     agyModels={agyList}
                     codexModels={codexModels}
+                    claudeModels={claudeModels}
                     className="h-7 w-40 px-1.5 rounded-md bg-[#F5F6F7] border border-[#DEE0E3] text-[11.5px]"
                   />
                   {embedded && siblings.length === 0 ? (

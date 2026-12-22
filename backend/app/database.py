@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     gate_results_json TEXT NOT NULL DEFAULT '[]',
     handoff_json TEXT NOT NULL DEFAULT '{}',
     depends_on_json TEXT NOT NULL DEFAULT '[]',
+    review_comments_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE CASCADE
@@ -243,6 +244,7 @@ def init_db(db_path: Path | None = None) -> None:
         _ensure_column(conn, "tasks", "gate_results_json", "TEXT NOT NULL DEFAULT '[]'")
         _ensure_column(conn, "tasks", "handoff_json", "TEXT NOT NULL DEFAULT '{}'")
         _ensure_column(conn, "tasks", "depends_on_json", "TEXT NOT NULL DEFAULT '[]'")
+        _ensure_column(conn, "tasks", "review_comments_json", "TEXT NOT NULL DEFAULT '[]'")
         _ensure_column(conn, "user_memories", "agent_id", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "usage_logs", "cache_read_tokens", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "messages", "cache_read_tokens", "INTEGER NOT NULL DEFAULT 0")

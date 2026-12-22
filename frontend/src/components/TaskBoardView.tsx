@@ -25,7 +25,9 @@ import type {
   TaskItem,
   TaskStatusType,
 } from "../types";
+import { DiffReviewViewer } from "./DiffReviewViewer";
 import { EffortSelector, ModelSelector } from "./ModelSelector";
+import { TaskDagFlow } from "./TaskDagFlow";
 
 interface TaskBoardViewProps {
   channel: Channel | null;
@@ -34,6 +36,7 @@ interface TaskBoardViewProps {
   sessions: SessionItem[];
   agyModels: string[];
   codexModels: string[];
+  claudeModels?: string[];
   codexModelEfforts: Record<string, EffortType[]>;
   liveLogs: Record<string, string[]>;
   selectedTaskId: string;
@@ -57,6 +60,7 @@ export function TaskBoardView({
   sessions,
   agyModels,
   codexModels,
+  claudeModels = [],
   codexModelEfforts,
   liveLogs,
   selectedTaskId,
@@ -311,6 +315,14 @@ export function TaskBoardView({
 
       {/* Right Detail Pane */}
       <div className="flex-1 overflow-y-auto p-6 space-y-5">
+        {tasks.length > 0 && (
+          <TaskDagFlow
+            tasks={tasks}
+            agents={agents}
+            selectedTaskId={activeTask?.id || ""}
+            onSelectTask={setSelectedTaskId}
+          />
+        )}
         {!activeTask ? (
           <div className="h-full flex items-center justify-center text-[#8F959E] text-sm">
             {tr("从左侧选择一个任务查看详情、CLI 日志与 Git Diff", "Select a task on the left to inspect details, CLI logs & Git diff")}
@@ -388,6 +400,7 @@ export function TaskBoardView({
                     onChange={setOverrideModel}
                     agyModels={agyModels}
                     codexModels={codexModels}
+                    claudeModels={claudeModels}
                     placeholder={tr("覆盖模型(默认跟角色)", "Model override (default)")}
                     className="h-8 w-44 px-2.5 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] text-[12px] font-mono outline-none"
                   />
@@ -745,15 +758,33 @@ export function TaskBoardView({
               </pre>
             </div>
 
-            {/* Git Diff */}
-            <div className="space-y-1.5">
-              <div className="text-[12.5px] font-medium text-[#1F2329]">
-                {tr("Git Diff 代码变更视图", "Git Diff Changes")}
-              </div>
-              <pre className="p-3.5 rounded-xl bg-[#FAFAFB] border border-[#E5E6EB] text-[#1F2329] font-mono text-[12px] max-h-80 overflow-auto whitespace-pre-wrap">
-                {activeTask.git_diff || tr("(暂无代码 Diff)", "(No git diff yet)")}
-              </pre>
-            </div>
+            {/* Interactive File Tree + Line-Level Diff Review & Comment-to-Fix */}
+            <DiffReviewViewer
+              taskId={activeTask.id}
+              rawDiff={activeTask.git_diff || ""}
+              persistedComments={activeTask.review_comments || []}
+              disabled={activeTask.status === "running"}
+              onSubmitReject={async (comments, summary, autoRerun) => {
+                await api.reviewTask(
+                  activeTask.id,
+                  "reject",
+                  summary || tr(`附 ${comments.length} 条行级 Diff 批注打回修改`, `Rejected with ${comments.length} line comments`),
+                  { comments, auto_rerun: autoRerun }
+                );
+                setActionMsg(
+                  autoRerun
+                    ? tr(
+                        `已带 ${comments.length} 条行级批注打回并自动触发原工作区续修`,
+                        `Rejected with ${comments.length} line comments — auto-fixing in worktree`
+                      )
+                    : tr(
+                        `已带 ${comments.length} 条行级批注打回为待执行`,
+                        `Rejected with ${comments.length} line comments`
+                      )
+                );
+                await onRefreshAll();
+              }}
+            />
           </>
         )}
       </div>

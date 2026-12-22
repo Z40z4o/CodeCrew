@@ -2,7 +2,7 @@
 
 # AI Company Hub
 
-**一个本地优先、类飞书界面的多 AI 员工虚拟公司协作桌面端——统一调度 Codex CLI、Antigravity CLI、OpenAI 兼容 API 与外部 MCP 客户端。**
+**一个本地优先、类飞书界面的多 AI 员工 ADE（智能体开发环境）桌面端——统一调度 Claude Code CLI、Codex CLI、Antigravity CLI、OpenAI 兼容 API 与外部 MCP 客户端。**
 
 [English](./README.md) | **简体中文**
 
@@ -33,7 +33,7 @@
 ## 核心特性
 
 ### 1. 多引擎混合编排 & 群聊 / 私聊协同
-- 按角色自由混搭 `codex` CLI、`antigravity` (`agy`) CLI、`openai_compat` API 以及离线 `mock` 引擎。
+- 按角色自由混搭 `claude_code`（Anthropic 官方 `claude` CLI，零配置侵入、不污染 `~/.claude`）、`codex` CLI、`antigravity` (`agy`) CLI、`openai_compat` API 以及离线 `mock` 引擎。
 - 多项目讨论群并行 + 成员私聊、随时中途拉人/移出、自定义头像与角色设定、角色专属记忆与全局老板习惯记忆。
 - `@成员` 精确并行点名、无 `@` 零 Token 职责路由或独立 Orchestrator 调度；发言中支持 **排队补发** 与 **打断重发**；报错支持语义归类与 **单角色重试 / 一键切换备用引擎重试**。
 
@@ -45,7 +45,8 @@
 - **分引擎防爆账保护**：Codex 按需关闭重型桌面/Office 插件并优先嗅探工作区 `uploads/`；Claude 5 分钟缓存过期自动轮换；非 Claude 长会话加锁自动压缩。
 
 ### 3. 工程交付闭环
-- **Git Worktree 分支隔离**：多任务并行改代码互不踩踏主工作区，支持持续自主迭代模式。
+- **Git Worktree 隔离 & 可视化 DAG 执行流程图**：每个代码任务在独立分支/worktree 上执行，任务看板顶部提供按阶段连线的 DAG 流程图，一眼看清正在做什么、已完成什么、卡在哪里。
+- **变更文件树 & 行级 Diff 批注打回**：完整捕获分支已提交改动与新建文件，按目录树折叠预览，点击任意行号挂批注并一键「带批注打回并自动续修」，精准把 `file:line` 反馈喂回原工作区会话。
 - **零 Token 确定性质量门禁（L1/L2/L3）**：自动校验构建/类型/测试并生成结构化交接包，配合 `git merge-tree` 冲突预检与 DAG 依赖自动接力。
 - **活契约与本地预览**：内置项目 `.hub/SPEC.md` 活规格编辑器、一键本地网页/3D 预览服，以及支持流式拖拽上传附件至 `uploads/`。
 

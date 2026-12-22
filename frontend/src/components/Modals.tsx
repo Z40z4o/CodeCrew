@@ -224,6 +224,7 @@ export function NewGroupModal({
 interface NewAgentModalProps {
   agyModels: string[];
   codexModels: string[];
+  claudeModels?: string[];
   codexModelEfforts: Record<string, EffortType[]>;
   onClose: () => void;
   onCreate: (payload: Omit<Agent, "id" | "created_at">) => Promise<void>;
@@ -232,6 +233,7 @@ interface NewAgentModalProps {
 export function NewAgentModal({
   agyModels,
   codexModels,
+  claudeModels = [],
   codexModelEfforts,
   onClose,
   onCreate,
@@ -352,12 +354,13 @@ export function NewAgentModal({
               onChange={(e) => {
                 const nextEngine = e.target.value as EngineType;
                 setEngine(nextEngine);
-                setModel(getDefaultModelForEngine(nextEngine, agyModels, codexModels));
+                setModel(getDefaultModelForEngine(nextEngine, agyModels, codexModels, claudeModels));
               }}
               className="bg-[#F5F6F7] border border-[#DEE0E3] rounded-lg px-2 py-2 text-[#1F2329] text-[12px]"
             >
               <option value="antigravity">antigravity (agy)</option>
               <option value="codex">codex CLI</option>
+              <option value="claude_code">Claude Code CLI</option>
               <option value="openai_compat">OpenAI API</option>
               <option value="mock">{tr("Mock 测试", "Mock (offline)")}</option>
             </select>
@@ -371,6 +374,7 @@ export function NewAgentModal({
               }}
               agyModels={agyModels}
               codexModels={codexModels}
+              claudeModels={claudeModels}
               className="bg-[#F5F6F7] border border-[#DEE0E3] rounded-lg px-2 py-2 text-[#1F2329] text-[12px]"
             />
             <EffortSelector

@@ -8,17 +8,29 @@ interface ModelSelectorProps {
   onChange: (val: string) => void;
   agyModels: string[];
   codexModels: string[];
+  claudeModels?: string[];
   placeholder?: string;
   className?: string;
 }
 
+const DEFAULT_CLAUDE_MODELS = [
+  "sonnet",
+  "opus",
+  "haiku",
+  "claude-sonnet-4-6",
+  "claude-opus-4-6",
+  "claude-haiku-4-5",
+];
+
 export function getDefaultModelForEngine(
   engine: EngineType,
   agyModels: string[],
-  codexModels: string[]
+  codexModels: string[],
+  claudeModels: string[] = DEFAULT_CLAUDE_MODELS
 ): string {
   if (engine === "antigravity") return agyModels[0] || "gemini-4-neon-low";
   if (engine === "codex") return codexModels[0] || "gpt-6-luna";
+  if (engine === "claude_code") return claudeModels[0] || "sonnet";
   if (engine === "openai_compat") return "gpt-4o-mini";
   return "mock-fast";
 }
@@ -64,6 +76,9 @@ export function getAllowedEfforts(
     const specific = model ? codexModelEfforts[model] : undefined;
     return specific?.length ? specific : ["low", "medium", "high", "xhigh", "max", "ultra"];
   }
+  if (engine === "claude_code") {
+    return ["low", "medium", "high", "max"];
+  }
   return ["low", "medium", "high", "xhigh", "max"];
 }
 
@@ -73,6 +88,7 @@ export function ModelSelector({
   onChange,
   agyModels,
   codexModels,
+  claudeModels = DEFAULT_CLAUDE_MODELS,
   placeholder,
   className = "",
 }: ModelSelectorProps) {
@@ -83,6 +99,10 @@ export function ModelSelector({
       ? agyModels
       : engine === "codex"
       ? codexModels
+      : engine === "claude_code"
+      ? claudeModels.length
+        ? claudeModels
+        : DEFAULT_CLAUDE_MODELS
       : engine === "openai_compat"
       ? ["gpt-4o-mini", "gpt-4o", "o3-mini"]
       : ["mock-fast"];

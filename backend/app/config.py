@@ -142,6 +142,37 @@ def resolve_agy_bin() -> str | None:
     return str(default_win) if default_win.exists() else None
 
 
+def resolve_claude_bin() -> str | None:
+    """Resolves Anthropic Claude Code CLI (`claude`) without touching any user config."""
+    env_bin = os.environ.get("ACH_CLAUDE_BIN")
+    if env_bin and Path(env_bin).exists():
+        return env_bin
+    found = shutil.which("claude") or shutil.which("claude.exe") or shutil.which("claude.cmd")
+    if found:
+        return found
+    candidates = [
+        USER_HOME / ".local" / "bin" / "claude.exe",
+        USER_HOME / ".claude" / "local" / "claude.exe",
+        USER_HOME / "AppData" / "Roaming" / "npm" / "claude.cmd",
+        USER_HOME / ".local" / "bin" / "claude",
+    ]
+    for p in candidates:
+        if p.exists():
+            return str(p)
+    return None
+
+
+def list_claude_models() -> list[str]:
+    return [
+        "sonnet",
+        "opus",
+        "haiku",
+        "claude-sonnet-4-6",
+        "claude-opus-4-6",
+        "claude-haiku-4-5",
+    ]
+
+
 _AGY_MODELS_CACHE: list[str] | None = None
 _AGY_MODELS_CACHE_FILE = DATA_DIR / "agy_models_cache.json"
 
@@ -313,4 +344,5 @@ def refresh_model_caches() -> dict[str, object]:
         "codex_models": list_codex_models(),
         "codex_model_efforts": list_codex_model_efforts(),
         "agy_models": list_agy_models(force_refresh=True),
+        "claude_models": list_claude_models(),
     }

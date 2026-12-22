@@ -2027,6 +2027,237 @@ def test_context_middle_compression_pinned_and_rules_delta(client: TestClient):
     assert captured_prompts[4].count("FRESH_PIN_SINGLE_COPY") == 1
 
 
+def test_phase1_claude_code_runner_parsing_and_api(client: TestClient):
+    import json as _json
+    from app.services.orchestrator import _extract_chat_stream_preview, classify_cli_error
+    from app.services.runners import get_runner
+    from app.services.runners.base import RunnerRequest
+    from app.services.runners.claude_code_runner import (
+        ClaudeCodeRunner,
+        _normalize_claude_usage,
+        parse_claude_stream_event,
+    )
+
+    runner = get_runner("claude_code")
+    assert isinstance(runner, ClaudeCodeRunner)
+
+    # 1. Verify non-intrusive CLI command construction (fresh chat vs resumed work)
+    cmd_chat = runner._build_cmd(
+        "claude",
+        RunnerRequest(
+            prompt="hello",
+            system_prompt="Be concise",
+            mode="chat",
+            model="sonnet",
+            reasoning_effort="medium",
+        ),
+        resume_id="",
+    )
+    assert "-p" in cmd_chat and "stream-json" in cmd_chat and "--verbose" in cmd_chat
+    assert "--model" in cmd_chat and "sonnet" in cmd_chat
+    assert "--effort" in cmd_chat and "medium" in cmd_chat
+    assert "--append-system-prompt" in cmd_chat
+    assert "--permission-mode" in cmd_chat and "plan" in cmd_chat
+    assert "--resume" not in cmd_chat
+
+    cmd_work_resume = runner._build_cmd(
+        "claude",
+        RunnerRequest(
+            prompt="fix bug",
+            system_prompt="Be concise",
+            mode="work",
+            model="opus",
+            reasoning_effort="xhigh",
+        ),
+        resume_id="claude-sess-99",
+    )
+    assert "--resume" in cmd_work_resume and "claude-sess-99" in cmd_work_resume
+    assert "--append-system-prompt" not in cmd_work_resume  # avoids busting prompt cache on resume
+    assert "bypassPermissions" in cmd_work_resume
+    assert "max" in cmd_work_resume  # xhigh maps cleanly to max
+
+    # 2. Verify NDJSON stream parsing & Anthropic cache token normalization
+    ev_sys = parse_claude_stream_event({"type": "system", "subtype": "init", "session_id": "cs-1"})
+    assert ev_sys["session_id"] == "cs-1"
+
+    ev_delta = parse_claude_stream_event(
+        {"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": "Hello "}}}
+    )
+    assert ev_delta["text_delta"] == "Hello "
+
+    ev_asst = parse_claude_stream_event(
+        {
+            "type": "assistant",
+            "session_id": "cs-1",
+            "message": {
+                "content": [
+                    {"type": "text", "text": "Checking files"},
+                    {"type": "tool_use", "name": "Read"},
+                ]
+            },
+        }
+    )
+    assert ev_asst["assistant_text"] == "Checking files"
+    assert ev_asst["tool_notices"] == ["[工具] Read"]
+
+    ev_res = parse_claude_stream_event(
+        {
+            "type": "result",
+            "subtype": "success",
+            "session_id": "cs-1",
+            "result": "All done!",
+            "usage": {
+                "input_tokens": 500,
+                "cache_read_input_tokens": 4000,
+                "cache_creation_input_tokens": 300,
+                "output_tokens": 120,
+            },
+        }
+    )
+    assert ev_res["final_result"] == "All done!"
+    in_tok, out_tok, cache_tok = _normalize_claude_usage(ev_res["usage"])
+    assert (in_tok, out_tok, cache_tok) == (4800, 120, 4000)
+
+    # 3. Stream preview & error classification for claude_code
+    prev_txt, replace_mode = _extract_chat_stream_preview(
+        "claude_code",
+        _json.dumps({"type": "result", "subtype": "success", "result": "Final Answer"}),
+    )
+    assert prev_txt == "Final Answer" and replace_mode is True
+    err_cls = classify_cli_error("401 unauthorized: please log in", engine="claude_code")
+    assert err_cls["kind"] == "auth_required" and "`claude`" in err_cls["hint"]
+
+    # 4. API accepts `engine="claude_code"` & `/api/usage/health` exposes `claude_models`
+    ag = client.post(
+        "/api/agents",
+        json={
+            "name": "Claude Code Engineer",
+            "role_title": "CLI Coder",
+            "system_prompt": "Write clean code",
+            "engine": "claude_code",
+            "model": "sonnet",
+            "reasoning_effort": "medium",
+            "can_execute_code": True,
+        },
+    )
+    assert ag.status_code == 200
+    assert ag.json()["engine"] == "claude_code"
+
+    health = client.get("/api/usage/health").json()
+    assert "claude_models" in health and "sonnet" in health["claude_models"]
+
+
+def test_phase1_complete_worktree_diff_and_line_comment_reject(client: TestClient, tmp_path: Path):
+    import subprocess
+    from app.services.runners import set_mock_runner
+    from app.services.runners.base import AgentRunner, RunnerRequest, RunnerResult
+    from app.services.workspace_service import capture_worktree_diff, prepare_task_worktree
+
+    # 1. Verify `capture_worktree_diff` captures committed branch edits + untracked new files + binary safely
+    ws = tmp_path / "diff_repo"
+    branch, wt_str = prepare_task_worktree(str(ws), "t-diff-check")
+    assert branch == "agent/t-diff-check"
+    wt = Path(wt_str)
+
+    # Commit a change to tracked README.md inside the worktree branch
+    (wt / "README.md").write_text("# AI Project Workspace\nUpdated line on branch\n", encoding="utf-8")
+    subprocess.run(["git", "config", "user.name", "Tester"], cwd=str(wt), check=True)
+    subprocess.run(["git", "config", "user.email", "test@local"], cwd=str(wt), check=True)
+    subprocess.run(["git", "add", "README.md"], cwd=str(wt), check=True)
+    subprocess.run(["git", "commit", "-m", "feat: update readme"], cwd=str(wt), check=True)
+
+    # Create a brand-new untracked text file and a binary file
+    (wt / "src").mkdir(parents=True, exist_ok=True)
+    (wt / "src" / "helper.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    (wt / "blob.bin").write_bytes(b"\x00\x01\x02\x03")
+
+    full_diff = capture_worktree_diff(str(wt), str(ws))
+    assert "diff --git a/README.md b/README.md" in full_diff
+    assert "+Updated line on branch" in full_diff
+    assert "diff --git a/src/helper.py b/src/helper.py" in full_diff
+    assert "new file mode 100644" in full_diff
+    assert "+def add(a, b):" in full_diff
+    assert "Binary file" in full_diff
+
+    # 2. End-to-end line-level Diff comment reject -> injects comments into next run prompt -> marks resolved!
+    client.patch("/api/agents/coder", json={"engine": "mock"})
+    ch = client.post(
+        "/api/channels",
+        json={
+            "name": "DiffReviewGroup",
+            "workspace_path": str(ws),
+            "member_agent_ids": ["coder"],
+        },
+    ).json()
+
+    work_prompts: list[str] = []
+
+    class DiffFixMockRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            work_prompts.append(req.prompt)
+            return RunnerResult(ok=True, output="Fixed according to review comments.", engine="mock", session_id="s-diff-fix")
+
+    set_mock_runner(DiffFixMockRunner())
+    task = client.post(
+        "/api/tasks",
+        json={
+            "channel_id": ch["id"],
+            "title": "Implement helper module",
+            "description": "Add helper.py with validation",
+            "assigned_to_agent_id": "coder",
+        },
+    ).json()
+
+    r_run1 = client.post(f"/api/tasks/{task['id']}/run?sync=true")
+    assert r_run1.status_code == 200
+    assert r_run1.json()["status"] == "in_review"
+    assert len(work_prompts) == 1
+
+    # Reject with structured line-level comments (auto_rerun=False so we can inspect persisted state & trigger sync run)
+    r_rej = client.post(
+        f"/api/tasks/{task['id']}/review",
+        json={
+            "action": "reject",
+            "comment": "Please guard against None inputs",
+            "auto_rerun": False,
+            "comments": [
+                {
+                    "file": "src/helper.py",
+                    "line": 2,
+                    "side": "new",
+                    "code_snippet": "return a + b",
+                    "comment": "Check a is not None and b is not None before adding",
+                }
+            ],
+        },
+    )
+    assert r_rej.status_code == 200
+    rej_data = r_rej.json()
+    assert rej_data["status"] == "todo"
+    assert len(rej_data["review_comments"]) == 1
+    assert rej_data["review_comments"][0]["file"] == "src/helper.py"
+    assert rej_data["review_comments"][0]["line"] == 2
+    assert rej_data["review_comments"][0]["resolved"] is False
+
+    # Chat message mentions the anchored file:line comment
+    msgs = client.get(f"/api/channels/{ch['id']}/messages").json()
+    assert any("src/helper.py:L2" in m["content"] for m in msgs)
+
+    # Re-run task synchronously: runner MUST receive the exact line-level review feedback, and resolve comments on success!
+    r_run2 = client.post(f"/api/tasks/{task['id']}/run?sync=true")
+    assert r_run2.status_code == 200
+    assert len(work_prompts) == 2
+    assert "行级 Diff 审查打回批注" in work_prompts[1]
+    assert "src/helper.py:L2" in work_prompts[1]
+    assert "Check a is not None" in work_prompts[1]
+    run2_data = r_run2.json()
+    assert run2_data["status"] == "in_review"
+    assert run2_data["review_comments"][0]["resolved"] is True
+
+
+
 
 
 

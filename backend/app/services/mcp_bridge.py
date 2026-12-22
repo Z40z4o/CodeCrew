@@ -5,7 +5,13 @@ import json
 import subprocess
 from typing import Any, Optional
 
-from ..config import get_hub_mcp_url, hidden_subprocess_kwargs, resolve_agy_bin, resolve_codex_bin
+from ..config import (
+    get_hub_mcp_url,
+    hidden_subprocess_kwargs,
+    resolve_agy_bin,
+    resolve_claude_bin,
+    resolve_codex_bin,
+)
 from ..database import db_session
 from .orchestrator import _enrich_task_row, orchestrator
 from .spec_service import append_to_spec, read_spec, write_spec
@@ -417,6 +423,7 @@ def register_hub_mcp_in_clis(mcp_url: Optional[str] = None) -> dict[str, Any]:
     url = (mcp_url or get_hub_mcp_url()).strip()
     agy_bin = resolve_agy_bin()
     codex_bin = resolve_codex_bin()
+    claude_bin = resolve_claude_bin()
 
     if agy_bin:
         agy_ok, agy_detail = _run_cli_register(
@@ -436,10 +443,25 @@ def register_hub_mcp_in_clis(mcp_url: Optional[str] = None) -> dict[str, Any]:
     else:
         codex_info = {"installed": False, "ok": False, "detail": "未检测到 codex CLI"}
 
+    if claude_bin:
+        _run_cli_register([claude_bin, "mcp", "remove", "hub-mcp"])
+        claude_ok, claude_detail = _run_cli_register(
+            [claude_bin, "mcp", "add", "--transport", "http", "hub-mcp", url]
+        )
+        claude_info = {"installed": True, "ok": claude_ok, "detail": claude_detail}
+    else:
+        claude_info = {"installed": False, "ok": False, "detail": "未检测到 claude CLI"}
+
     port_warning = ""
     if ":18420/" not in url:
         port_warning = (
             f"注意：当前运行在备用端口（{url}），而非默认 18420；"
             "建议关闭旧窗口并在默认端口重启后再点一次注册。"
         )
-    return {"mcp_url": url, "agy": agy_info, "codex": codex_info, "port_warning": port_warning}
+    return {
+        "mcp_url": url,
+        "agy": agy_info,
+        "codex": codex_info,
+        "claude": claude_info,
+        "port_warning": port_warning,
+    }
