@@ -1,0 +1,54 @@
+$ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$FrontendDir = Join-Path $Root "frontend"
+$FrontendDist = Join-Path $FrontendDir "dist"
+$BackendDir = Join-Path $Root "backend"
+$VenvPy = Join-Path $BackendDir ".venv\Scripts\python.exe"
+$DistExeDir = Join-Path $Root "dist-exe"
+$BuildExeDir = Join-Path $Root "build-exe"
+$IconFile = Join-Path $Root "assets\app_icon.ico"
+
+Write-Host "[1/2] Building frontend production bundle..."
+Push-Location $FrontendDir
+try {
+    npm run build
+    if ($LASTEXITCODE -ne 0) {
+        throw "Frontend build failed with exit code $LASTEXITCODE"
+    }
+} finally {
+    Pop-Location
+}
+
+Write-Host "[2/2] Packaging AI-Company-Hub.exe with PyInstaller..."
+$IconArgs = @()
+if (Test-Path $IconFile) {
+    $IconArgs += @("--icon", $IconFile, "--add-data", "${IconFile};assets")
+}
+& $VenvPy -m PyInstaller `
+    --onefile `
+    --windowed `
+    --noconfirm `
+    --clean `
+    --name "AI-Company-Hub" `
+    --distpath $DistExeDir `
+    --workpath $BuildExeDir `
+    --specpath $BuildExeDir `
+    --paths $BackendDir `
+    --add-data "${FrontendDist};frontend/dist" `
+    @IconArgs `
+    --collect-all "webview" `
+    --collect-all "clr_loader" `
+    --collect-all "pythonnet" `
+    --hidden-import "uvicorn.logging" `
+    --hidden-import "uvicorn.loops.auto" `
+    --hidden-import "uvicorn.protocols.http.auto" `
+    --hidden-import "uvicorn.protocols.websockets.auto" `
+    --hidden-import "uvicorn.lifespan.on" `
+    --hidden-import "websockets" `
+    (Join-Path $BackendDir "desktop_app.py")
+
+if ($LASTEXITCODE -ne 0) {
+    throw "PyInstaller failed with exit code $LASTEXITCODE"
+}
+
+Write-Host "Done: $(Join-Path $DistExeDir 'AI-Company-Hub.exe')"

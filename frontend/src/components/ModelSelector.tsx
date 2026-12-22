@@ -1,0 +1,204 @@
+import { useEffect, useState } from "react";
+import type { EffortType, EngineType } from "../types";
+
+interface ModelSelectorProps {
+  engine: EngineType;
+  value: string;
+  onChange: (val: string) => void;
+  agyModels: string[];
+  codexModels: string[];
+  placeholder?: string;
+  className?: string;
+}
+
+export function getDefaultModelForEngine(
+  engine: EngineType,
+  agyModels: string[],
+  codexModels: string[]
+): string {
+  if (engine === "antigravity") return agyModels[0] || "gemini-4-neon-low";
+  if (engine === "codex") return codexModels[0] || "gpt-6-luna";
+  if (engine === "openai_compat") return "gpt-4o-mini";
+  return "mock-fast";
+}
+
+export function extractEmbeddedEffort(model: string): EffortType | null {
+  const m = model.trim().toLowerCase();
+  for (const tier of ["xhigh", "medium", "high", "low", "max", "none"] as EffortType[]) {
+    if (m.endsWith(`-${tier}`)) return tier;
+  }
+  return null;
+}
+
+const ORDERED_TIERS: EffortType[] = ["none", "low", "medium", "high", "xhigh", "max"];
+
+export function getAgySiblingTiers(model: string, agyModels: string[]): EffortType[] {
+  const embedded = extractEmbeddedEffort(model);
+  if (!embedded) return [];
+  const base = model.trim().slice(0, -(embedded.length + 1));
+  return ORDERED_TIERS.filter((t) => agyModels.includes(`${base}-${t}`));
+}
+
+export function switchAgyModelTier(
+  model: string,
+  newTier: EffortType,
+  agyModels: string[]
+): string | null {
+  const embedded = extractEmbeddedEffort(model);
+  if (!embedded) return null;
+  const base = model.trim().slice(0, -(embedded.length + 1));
+  const candidate = `${base}-${newTier}`;
+  return agyModels.includes(candidate) ? candidate : null;
+}
+
+export function getAllowedEfforts(
+  engine: EngineType | undefined,
+  model: string,
+  codexModelEfforts: Record<string, EffortType[]> = {}
+): EffortType[] {
+  if (engine === "antigravity") {
+    return ["none", "low", "medium", "high", "xhigh", "max"];
+  }
+  if (engine === "codex") {
+    const specific = model ? codexModelEfforts[model] : undefined;
+    return specific?.length ? specific : ["low", "medium", "high", "xhigh", "max", "ultra"];
+  }
+  return ["low", "medium", "high", "xhigh", "max"];
+}
+
+export function ModelSelector({
+  engine,
+  value,
+  onChange,
+  agyModels,
+  codexModels,
+  placeholder = "默认模型",
+  className = "",
+}: ModelSelectorProps) {
+  const options =
+    engine === "antigravity"
+      ? agyModels
+      : engine === "codex"
+      ? codexModels
+      : engine === "openai_compat"
+      ? ["gpt-4o-mini", "gpt-4o", "o3-mini"]
+      : ["mock-fast"];
+
+  const isKnown = value === "" || options.includes(value);
+  const optionsKey = options.join("|");
+  const [customMode, setCustomMode] = useState(options.length > 0 && !isKnown);
+
+  useEffect(() => {
+    setCustomMode(options.length > 0 && value !== "" && !options.includes(value));
+    // Re-sync when engine switches or async model list finishes loading
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engine, optionsKey]);
+
+  if (customMode) {
+    return (
+      <div className="flex gap-1">
+        <input
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="输入精确模型 slug"
+          className={`flex-1 min-w-0 font-mono ${className}`}
+        />
+        <button
+          type="button"
+          onClick={() => {
+            setCustomMode(false);
+            if (!options.includes(value)) onChange(options[0] || "");
+          }}
+          className="px-2 rounded-lg border border-[#DEE0E3] bg-white text-[11px] text-[#646A73] hover:text-[#1F2329] shrink-0"
+        >
+          列表
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <select
+      value={value}
+      onChange={(e) => {
+        if (e.target.value === "__custom__") {
+          setCustomMode(true);
+        } else {
+          onChange(e.target.value);
+        }
+      }}
+      className={`font-mono ${className}`}
+    >
+      <option value="">{placeholder}</option>
+      {options.map((m) => (
+        <option key={m} value={m}>
+          {m}
+        </option>
+      ))}
+      <option value="__custom__">自定义模型 ID...</option>
+    </select>
+  );
+}
+
+interface EffortSelectorProps {
+  engine?: EngineType;
+  model: string;
+  value: "" | EffortType;
+  onChange: (val: "" | EffortType) => void;
+  codexModelEfforts?: Record<string, EffortType[]>;
+  allowEmpty?: boolean;
+  emptyLabel?: string;
+  className?: string;
+}
+
+const EFFORT_LABELS: Record<EffortType, string> = {
+  none: "none (关闭思考)",
+  low: "low (省流快速)",
+  medium: "medium (均衡)",
+  high: "high (深度)",
+  xhigh: "xhigh (极深)",
+  max: "max (最大)",
+  ultra: "ultra (极限)",
+};
+
+export function EffortSelector({
+  engine,
+  model,
+  value,
+  onChange,
+  codexModelEfforts = {},
+  allowEmpty = false,
+  emptyLabel = "强度 (默认)",
+  className = "",
+}: EffortSelectorProps) {
+  const embedded = engine === "antigravity" ? extractEmbeddedEffort(model) : null;
+  if (embedded) {
+    return (
+      <div
+        title={`当前模型 ${model} 已自带 ${embedded} 思考档位`}
+        className={`flex items-center px-2.5 text-[#8F959E] bg-[#F2F3F5] border border-[#DEE0E3] cursor-not-allowed select-none truncate ${className}`}
+      >
+        模型自带 ({embedded})
+      </div>
+    );
+  }
+
+  const levels = getAllowedEfforts(engine, model, codexModelEfforts);
+  const safeValue =
+    value === "" ? (allowEmpty ? "" : levels[0]) : levels.includes(value) ? value : levels[0];
+
+  return (
+    <select
+      value={safeValue}
+      onChange={(e) => onChange(e.target.value as "" | EffortType)}
+      className={className}
+    >
+      {allowEmpty && <option value="">{emptyLabel}</option>}
+      {levels.map((lv) => (
+        <option key={lv} value={lv}>
+          {EFFORT_LABELS[lv] || lv}
+        </option>
+      ))}
+    </select>
+  );
+}

@@ -1,0 +1,2034 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+
+@pytest.fixture()
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    db_file = tmp_path / "test_company.db"
+    ws_root = tmp_path / "workspaces"
+    drive_root = tmp_path / "drive-sync"
+    monkeypatch.setenv("ACH_DB_PATH", str(db_file))
+    monkeypatch.setenv("ACH_PROJECTS_ROOT", str(ws_root))
+    monkeypatch.setenv("ACH_DRIVE_ROOT", str(drive_root))
+
+    import app.config as cfg
+    import app.database as db
+    from app.main import app
+    from app.services.runners import set_mock_runner
+    from app.services.runners.api_runner import MockRunner
+
+    cfg.DB_PATH = db_file
+    cfg.DEFAULT_PROJECTS_ROOT = ws_root
+    cfg.DEFAULT_DRIVE_SYNC_ROOT = drive_root
+    db.DB_PATH = db_file
+    db.DEFAULT_PROJECTS_ROOT = ws_root
+    db.DEFAULT_DRIVE_SYNC_ROOT = drive_root
+    db.init_db(db_file)
+
+    set_mock_runner(MockRunner())
+
+    with TestClient(app) as tc:
+        yield tc
+
+
+def test_seed_channels_agents_and_memories(client: TestClient):
+    agents = client.get("/api/agents").json()
+    assert len(agents) == 4
+    assert all(a["allow_native_skills"] is True for a in agents)
+    channels = client.get("/api/channels").json()
+    group_chs = [c for c in channels if c["type"] == "group"]
+    dm_chs = [c for c in channels if c["type"] == "dm"]
+    assert len(group_chs) >= 1
+    assert len(dm_chs) == 4
+
+    memories = client.get("/api/memories").json()
+    assert len(memories) >= 2
+    assert any("工作区" in m["content"] for m in memories)
+
+
+def test_orchestrator_task_cross_review_merge_and_drive_archive(client: TestClient):
+    from app.services.runners import set_mock_runner
+    from app.services.runners.api_runner import MockRunner
+
+    agents = client.get("/api/agents").json()
+    for a in agents:
+        client.patch(f"/api/agents/{a['id']}", json={"engine": "mock"})
+
+    calls = {"n": 0}
+
+    def scripted(req):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return '我先拆解任务。[TASK_ASSIGN]{"to":"coder","title":"实现健康检查","description":"新增 /healthz"}[/TASK_ASSIGN]'
+        if req.mode == "work":
+            # Write a real file into the git worktree to verify merge!
+            p = Path(req.workdir) / "healthz.txt"
+            p.write_text("ok\n", encoding="utf-8")
+            return "已新增 healthz.txt"
+        if "Code Review" in req.prompt:
+            return "审查通过：无阻塞风险。"
+        return "[PASS]"
+
+    set_mock_runner(MockRunner(script_fn=scripted))
+
+    resp = client.post(
+        "/api/channels/proj-demo/messages?sync=true",
+        json={"content": "@pm 帮我规划一下健康检查接口", "max_rounds": 4},
+    )
+    assert resp.status_code == 200
+
+    tasks = client.get("/api/tasks?channel_id=proj-demo").json()
+    assert len(tasks) == 1
+    tid = tasks[0]["id"]
+
+    # Run task in git worktree
+    run_res = client.post(f"/api/tasks/{tid}/run?sync=true", json={})
+    assert run_res.status_code == 200
+    assert run_res.json()["status"] == "in_review"
+
+    # Cross review
+    cr_res = client.post(f"/api/tasks/{tid}/cross-review", json={"reviewer_agent_id": "qa"})
+    assert cr_res.status_code == 200
+    assert "交叉代码审查" in cr_res.json()["message"]["content"]
+
+    # Archive report to Drive
+    arch_res = client.post(f"/api/tasks/{tid}/archive-drive")
+    assert arch_res.status_code == 200
+    assert Path(arch_res.json()["saved_path"]).exists()
+
+    # Approve & merge worktree branch into main
+    rev_res = client.post(
+        f"/api/tasks/{tid}/review",
+        json={"action": "approve_merge", "comment": "合并主分支"},
+    )
+    assert rev_res.status_code == 200
+    assert rev_res.json()["status"] == "done"
+
+    # File preview check
+    prev = client.get("/api/channels/proj-demo/file-preview?scope=workspace&path=healthz.txt")
+    assert prev.status_code == 200
+    assert "ok" in prev.json()["content"]
+
+
+def test_context_compression_and_memory_extraction(client: TestClient):
+    agents = client.get("/api/agents").json()
+    for a in agents:
+        client.patch(f"/api/agents/{a['id']}", json={"engine": "mock"})
+
+    client.post(
+        "/api/channels/proj-demo/messages?sync=true",
+        json={"content": "以后不要写冗余注释，所有代码默认放工作区目录", "max_rounds": 1},
+    )
+    mems = client.get("/api/memories").json()
+    assert any("冗余注释" in m["content"] for m in mems)
+
+    ch = client.post(
+        "/api/channels",
+        json={"name": "压缩测试群", "max_rounds": 1, "window_size": 4},
+    ).json()
+    for i in range(12):
+        client.post(
+            f"/api/channels/{ch['id']}/messages?sync=true",
+            json={"content": f"第 {i} 轮需求讨论内容", "max_rounds": 1},
+        )
+    channels = client.get("/api/channels").json()
+    target = next(c for c in channels if c["id"] == ch["id"])
+    assert target["rolling_summary"] != ""
+
+
+def test_integrations_budget_and_skills(client: TestClient):
+    # Feishu challenge verification
+    chal = client.post("/api/integrations/feishu/webhook", json={"challenge": "abc-123"})
+    assert chal.status_code == 200
+    assert chal.json()["challenge"] == "abc-123"
+
+    # Create integration
+    created = client.post(
+        "/api/integrations",
+        json={"provider": "feishu", "name": "飞书研发群", "webhook_url": ""},
+    )
+    assert created.status_code == 200
+    assert len(client.get("/api/integrations").json()) == 1
+
+    # Budget update
+    b_res = client.put("/api/usage/budget", json={"daily_token_budget": 350000})
+    assert b_res.status_code == 200
+    usage = client.get("/api/usage").json()
+    assert usage["daily_token_budget"] == 350000
+
+    # Skill discovery
+    skills = client.get("/api/skills").json()
+    assert len(skills) > 0
+
+    # Health includes agy_models and codex_models
+    health = client.get("/api/usage/health").json()
+    assert len(health["agy_models"]) > 0
+    assert len(health["codex_models"]) > 0
+
+    # Group archive and delete
+    temp_ch = client.post("/api/channels", json={"name": "临时项目群"}).json()
+    assert temp_ch["archived"] is False
+    arch = client.patch(f"/api/channels/{temp_ch['id']}", json={"archived": True}).json()
+    assert arch["archived"] is True
+    unarch = client.patch(f"/api/channels/{temp_ch['id']}", json={"archived": False}).json()
+    assert unarch["archived"] is False
+    del_res = client.delete(f"/api/channels/{temp_ch['id']}")
+    assert del_res.status_code == 200
+    assert all(c["id"] != temp_ch["id"] for c in client.get("/api/channels").json())
+
+
+def test_per_bot_dm_memory_and_persistent_sessions(client: TestClient):
+    from app.services.context_manager import build_agent_prompt
+    from app.database import db_session
+
+    agents = client.get("/api/agents").json()
+    for a in agents:
+        client.patch(f"/api/agents/{a['id']}", json={"engine": "mock"})
+
+    # 1. DM message to PM saves into PM's private memory (`agent_id == "pm"`)
+    client.post(
+        "/api/channels/dm-pm/messages?sync=true",
+        json={"content": "你负责盯紧前端排期，重点关注交互细节"},
+    )
+    pm_mems = client.get("/api/memories?agent_id=pm").json()
+    coder_mems = client.get("/api/memories?agent_id=coder").json()
+    assert any("前端排期" in m["content"] for m in pm_mems)
+    assert not any("前端排期" in m["content"] for m in coder_mems)
+
+    # Verify PM prompt receives PM private memory while Coder prompt does not
+    with db_session() as conn:
+        pm_row = conn.execute("SELECT * FROM agents WHERE id='pm'").fetchone()
+        coder_row = conn.execute("SELECT * FROM agents WHERE id='coder'").fetchone()
+        peers = [pm_row, coder_row]
+    pm_sys, _, _ = build_agent_prompt("proj-demo", pm_row, peers)
+    coder_sys, _, _ = build_agent_prompt("proj-demo", coder_row, peers)
+    assert "前端排期" in pm_sys
+    assert "前端排期" not in coder_sys
+
+    # 2. Persistent CLI session created in DM and resettable
+    dm_sessions = client.get("/api/channels/dm-pm/sessions").json()
+    assert len(dm_sessions) == 1
+    assert dm_sessions[0]["session_id"] == "mock-sess-chat"
+
+    reset_res = client.post("/api/channels/dm-pm/sessions/reset").json()
+    assert reset_res["reset_count"] == 1
+    assert client.get("/api/channels/dm-pm/sessions").json() == []
+
+    # 3. Persistent CLI session in group work task
+    t1 = client.post(
+        "/api/tasks",
+        json={"channel_id": "proj-demo", "title": "长会话任务1", "description": "step 1", "assigned_to_agent_id": "coder"},
+    ).json()
+    client.post(f"/api/tasks/{t1['id']}/run?sync=true", json={})
+    grp_sessions = client.get("/api/channels/proj-demo/sessions").json()
+    assert len(grp_sessions) == 1
+    assert grp_sessions[0]["agent_id"] == "coder"
+
+    # 4. Orchestrator model configuration API
+    orch_default = client.get("/api/usage/orchestrator").json()
+    assert orch_default["mode"] == "rule_based"
+    orch_upd = client.put(
+        "/api/usage/orchestrator",
+        json={
+            "mode": "llm",
+            "engine": "mock",
+            "model": "gemini-pro-orchestrator-neon",
+            "reasoning_effort": "low",
+        },
+    )
+    assert orch_upd.status_code == 200
+    assert client.get("/api/usage/orchestrator").json()["mode"] == "llm"
+
+    # 5. Chinese project name preserved in workspace_path + targeted @mention stops after 1 reply
+    cn_ch = client.post("/api/channels", json={"name": "测试项目"}).json()
+    assert "测试项目" in cn_ch["workspace_path"]
+    assert "测试项目" in cn_ch["drive_sync_path"]
+
+    client.put(
+        "/api/usage/orchestrator",
+        json={"mode": "rule_based", "engine": "mock", "model": "mock-fast", "reasoning_effort": "low"},
+    )
+    from app.services.runners import set_mock_runner
+    from app.services.runners.api_runner import MockRunner
+
+    reply_counter = {"n": 0}
+
+    def targeted_reply(req):
+        reply_counter["n"] += 1
+        return f"收到，直接处理完毕 #{reply_counter['n']}"
+
+    set_mock_runner(MockRunner(script_fn=targeted_reply))
+    client.post(
+        f"/api/channels/{cn_ch['id']}/messages?sync=true",
+        json={"content": "@pm 帮我确认一下排期", "max_rounds": 4},
+    )
+    # Targeted @pm without mentioning peers must only call PM once, not drag in 3 other agents!
+    assert reply_counter["n"] == 1
+
+    # 6. Group chat turns also persist long-session state for prefix caching
+    cn_sessions = client.get(f"/api/channels/{cn_ch['id']}/sessions").json()
+    assert len(cn_sessions) == 1
+    assert cn_sessions[0]["agent_id"] == "pm"
+    assert cn_sessions[0]["session_id"] == "mock-sess-chat"
+
+
+def test_usage_cache_delta_and_clear(client: TestClient):
+    from app.services.orchestrator import ChannelOrchestrator
+    from app.services.runners.base import RunnerResult
+
+    # Cumulative agy usage on same resumed session should subtract prior cumulative counters
+    r1 = RunnerResult(
+        ok=True,
+        output="hi",
+        engine="antigravity",
+        session_id="agy-s1",
+        input_tokens=15400,
+        output_tokens=40,
+        cache_read_tokens=0,
+        usage_is_cumulative=True,
+    )
+    in1, out1, c1, cin1, cout1, cc1 = ChannelOrchestrator._compute_turn_usage(
+        r1, 200, "", 0, 0, 0
+    )
+    assert (in1, out1, c1) == (15400, 40, 0)
+    assert (cin1, cout1, cc1) == (15400, 40, 0)
+
+    r2 = RunnerResult(
+        ok=True,
+        output="ok",
+        engine="antigravity",
+        session_id="agy-s1",
+        input_tokens=17800,
+        output_tokens=100,
+        cache_read_tokens=15000,
+        usage_is_cumulative=True,
+    )
+    in2, out2, c2, cin2, cout2, cc2 = ChannelOrchestrator._compute_turn_usage(
+        r2, 120, "agy-s1", cin1, cout1, cc1
+    )
+    assert (in2, out2, c2) == (2400, 60, 15000)
+
+    # Non-cumulative codex usage returns raw turn totals directly
+    r3 = RunnerResult(
+        ok=True,
+        output="done",
+        engine="codex",
+        session_id="codex-t1",
+        input_tokens=4200,
+        output_tokens=80,
+        cache_read_tokens=3600,
+        usage_is_cumulative=False,
+    )
+    in3, out3, c3, cin3, cout3, cc3 = ChannelOrchestrator._compute_turn_usage(
+        r3, 100, "codex-t1", 0, 0, 0
+    )
+    assert (in3, out3, c3, cin3, cout3, cc3) == (4200, 80, 3600, 0, 0, 0)
+
+    # Usage endpoint exposes cache_read_tokens & net_input_tokens and supports DELETE reset
+    agents = client.get("/api/agents").json()
+    for a in agents:
+        client.patch(f"/api/agents/{a['id']}", json={"engine": "mock"})
+    client.post(
+        "/api/channels/proj-demo/messages?sync=true",
+        json={"content": "@pm 记录一条用量", "max_rounds": 1},
+    )
+    usage = client.get("/api/usage").json()
+    assert "cache_read_tokens" in usage["totals"]
+    assert "net_input_tokens" in usage["totals"]
+    assert usage["totals"]["calls"] >= 1
+
+    cleared = client.delete("/api/usage")
+    assert cleared.status_code == 200
+    assert cleared.json()["deleted"] >= 1
+    after = client.get("/api/usage").json()
+    assert after["totals"]["calls"] == 0
+
+
+def test_codex_cost_optimization_flags(tmp_path):
+    from app.services.runners.base import RunnerRequest
+    from app.services.runners.codex_runner import (
+        _build_cost_flags,
+        _build_cost_flags_with_profile,
+    )
+
+    chat_flags, slim_prof = _build_cost_flags_with_profile(RunnerRequest(prompt="hi", mode="chat"))
+    assert slim_prof == "slim"
+    assert "--dangerously-bypass-approvals-and-sandbox" in chat_flags
+    assert "--ignore-user-config" in chat_flags
+    assert "--ignore-rules" in chat_flags
+    assert "shell_tool" in chat_flags
+    assert "memories" in chat_flags
+    assert "apps" in chat_flags
+    assert "remote_plugin" in chat_flags
+    assert "plugins" in chat_flags
+    assert "model_auto_compact_token_limit=50000" in chat_flags
+    assert "features.respect_system_proxy=true" in chat_flags
+
+    # Chat mode with video/terminal unlocks shell + remote_plugin, while disabling unused Office & desktop-only plugins
+    chat_video_flags, vid_prof = _build_cost_flags_with_profile(
+        RunnerRequest(prompt="我把视频放工作区里，你用终端看看", mode="chat", allow_native_skills=True)
+    )
+    assert "shell_tool" not in chat_video_flags
+    assert "remote_plugin" not in chat_video_flags
+    assert "apps" not in chat_video_flags
+    assert "browser_use" in chat_video_flags
+    assert 'plugins."documents@openai-primary-runtime".enabled=false' in chat_video_flags
+    assert 'plugins."browser@openai-bundled".enabled=false' in chat_video_flags
+    assert "video" in vid_prof
+
+    # Plain coding in work mode keeps core plugins/skills enabled while disabling unused Office & remote plugins
+    work_flags, work_prof = _build_cost_flags_with_profile(
+        RunnerRequest(prompt="fix bug", mode="work", allow_native_skills=True)
+    )
+    assert "--dangerously-bypass-approvals-and-sandbox" in work_flags
+    assert "--ignore-user-config" not in work_flags
+    assert "shell_tool" not in work_flags
+    assert "memories" in work_flags
+    assert "plugins" not in work_flags
+    assert "apps" in work_flags
+    assert "remote_plugin" in work_flags
+    assert 'plugins."pdf@openai-primary-runtime".enabled=false' in work_flags
+    assert 'plugins."browser@openai-bundled".enabled=false' in work_flags
+    assert "model_auto_compact_token_limit=100000" in work_flags
+
+    # Workspace file sniffing: placing a .pdf in workdir auto-unlocks pdf plugin even when prompt doesn't mention pdf!
+    (tmp_path / "spec.pdf").write_bytes(b"%PDF-1.4")
+    sniff_flags, sniff_prof = _build_cost_flags_with_profile(
+        RunnerRequest(prompt="整理一下工作区里的资料", mode="work", workdir=str(tmp_path), allow_native_skills=True)
+    )
+    assert 'plugins."pdf@openai-primary-runtime".enabled=false' not in sniff_flags
+    assert 'plugins."spreadsheets@openai-primary-runtime".enabled=false' in sniff_flags
+    assert "pdf" in sniff_prof
+
+    # Session tool-profile stickiness: hot resumed session keeps pdf enabled to protect prompt prefix cache;
+    # fresh session (session_id="") automatically returns to lean profile and closes pdf!
+    sticky_flags, sticky_prof = _build_cost_flags_with_profile(
+        RunnerRequest(
+            prompt="继续下一步",
+            mode="chat",
+            session_id="thread-1",
+            session_tool_profile="pdf+plugins+shell",
+            allow_native_skills=True,
+        )
+    )
+    assert 'plugins."pdf@openai-primary-runtime".enabled=false' not in sticky_flags
+    assert "pdf" in sticky_prof
+    reset_flags, reset_prof = _build_cost_flags_with_profile(
+        RunnerRequest(
+            prompt="继续下一步",
+            mode="chat",
+            session_id="",
+            session_tool_profile="pdf+plugins+shell",
+            allow_native_skills=True,
+        )
+    )
+    assert reset_prof == "slim"
+    assert "--ignore-user-config" in reset_flags
+
+    # When allow_native_skills=False, plugins are disabled for strict slimming
+    strict_work_flags = _build_cost_flags(
+        RunnerRequest(prompt="fix bug", mode="work", allow_native_skills=False)
+    )
+    assert "--ignore-user-config" in strict_work_flags
+    assert "plugins" in strict_work_flags
+
+
+def test_agy_cache_normalization_scope_isolation_and_channel_safety(client: TestClient):
+    import json
+    from app.services.runners.agy_runner import _parse_agy_json
+
+    # 1. `_parse_agy_json` normalizes agy's separate cache_read_tokens into total input_tokens
+    sample = json.dumps({
+        "conversation_id": "conv-123",
+        "response": "ok",
+        "usage": {
+            "input_tokens": 20587,
+            "output_tokens": 101,
+            "cache_read_tokens": 26381,
+            "total_tokens": 20688,
+        },
+    })
+    resp, cid, total_in, out_tok, cache_tok = _parse_agy_json(sample)
+    assert resp == "ok" and cid == "conv-123"
+    assert total_in == 20587 + 26381
+    assert out_tok == 101
+    assert cache_tok == 26381
+    assert total_in - cache_tok == 20587
+
+    # 2. Duplicate channel names must get distinct workspace paths
+    ch_a = client.post("/api/channels", json={"name": "重名项目"}).json()
+    ch_b = client.post("/api/channels", json={"name": "重名项目"}).json()
+    assert ch_a["workspace_path"] != ch_b["workspace_path"]
+
+    # 3. `chat` and `work` sessions stay isolated under separate scopes, and deleting channel removes them
+    agents = client.get("/api/agents").json()
+    for a in agents:
+        client.patch(f"/api/agents/{a['id']}", json={"engine": "mock"})
+
+    client.post(
+        f"/api/channels/{ch_a['id']}/messages?sync=true",
+        json={"content": "@coder 先聊聊需求", "max_rounds": 1},
+    )
+    t_work = client.post(
+        "/api/tasks",
+        json={"channel_id": ch_a["id"], "title": "写代码", "description": "demo", "assigned_to_agent_id": "coder"},
+    ).json()
+    client.post(f"/api/tasks/{t_work['id']}/run?sync=true", json={})
+
+    sessions = client.get(f"/api/channels/{ch_a['id']}/sessions").json()
+    scopes = {s["scope"] for s in sessions if s["agent_id"] == "coder"}
+    assert scopes == {"chat", "work"}
+
+    del_res = client.delete(f"/api/channels/{ch_a['id']}")
+    assert del_res.status_code == 200
+    assert client.get(f"/api/channels/{ch_a['id']}/sessions").json() == []
+
+
+def test_review_hardening_agent_cleanup_bg_task_and_feishu_token(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    import asyncio
+    from app.routers.tasks import _run_task_bg
+
+    # 1. Deleting an agent removes its DM channel, private memories, sessions, and group membership
+    new_ag = client.post(
+        "/api/agents",
+        json={
+            "name": "临时评审",
+            "role_title": "临时",
+            "system_prompt": "hi",
+            "engine": "mock",
+            "model": "mock-fast",
+            "reasoning_effort": "low",
+        },
+    ).json()
+    aid = new_ag["id"]
+    ch = client.post(
+        "/api/channels",
+        json={"name": "清理测试群", "member_agent_ids": ["pm", aid]},
+    ).json()
+    client.post(
+        f"/api/channels/dm-{aid}/messages?sync=true",
+        json={"content": "你记住要关注接口幂等性"},
+    )
+    assert any("幂等性" in m["content"] for m in client.get(f"/api/memories?agent_id={aid}").json())
+    assert len(client.get(f"/api/channels/dm-{aid}/sessions").json()) == 1
+
+    del_ag = client.delete(f"/api/agents/{aid}")
+    assert del_ag.status_code == 200
+    assert client.get(f"/api/memories?agent_id={aid}").json() == []
+    assert client.get(f"/api/channels/dm-{aid}/sessions").json() == []
+    updated_ch = next(c for c in client.get("/api/channels").json() if c["id"] == ch["id"])
+    assert aid not in updated_ch["member_agent_ids"]
+
+    # 2. _run_task_bg catches worker exceptions, marks task blocked, and posts system message
+    client.patch(f"/api/channels/{ch['id']}", json={"workspace_path": ""})
+    bad_task = client.post(
+        "/api/tasks",
+        json={
+            "channel_id": ch["id"],
+            "title": "无工作区失败测试",
+            "description": "should fail cleanly",
+            "assigned_to_agent_id": "pm",
+        },
+    ).json()
+    asyncio.run(_run_task_bg(bad_task["id"]))
+    refetched = next(t for t in client.get(f"/api/tasks?channel_id={ch['id']}").json() if t["id"] == bad_task["id"])
+    assert refetched["status"] == "blocked"
+    msgs = client.get(f"/api/channels/{ch['id']}/messages").json()
+    assert any("启动失败" in m["content"] for m in msgs)
+
+    # 3. Feishu verification token guard when ACH_FEISHU_VERIFICATION_TOKEN is configured
+    monkeypatch.setenv("ACH_FEISHU_VERIFICATION_TOKEN", "secret-tok-99")
+    bad_f = client.post("/api/integrations/feishu/webhook", json={"challenge": "abc"})
+    assert bad_f.status_code == 403
+    ok_f = client.post(
+        "/api/integrations/feishu/webhook",
+        json={"challenge": "abc", "token": "secret-tok-99"},
+    )
+    assert ok_f.status_code == 200
+    assert ok_f.json()["challenge"] == "abc"
+
+
+def test_desktop_spa_serving_and_api_404(client: TestClient):
+    import app.main as main_mod
+
+    if (main_mod.FRONTEND_DIST / "index.html").is_file():
+        root_res = client.get("/")
+        assert root_res.status_code == 200
+        assert '<div id="root">' in root_res.text
+
+    api_miss = client.get("/api/does-not-exist")
+    assert api_miss.status_code == 404
+    ws_miss = client.get("/ws/does-not-exist")
+    assert ws_miss.status_code == 404
+
+
+def test_codex_63_astra_and_persistent_task_mode(client: TestClient):
+    from app.services.runners import set_mock_runner
+    from app.services.runners.api_runner import MockRunner
+
+    health = client.get("/api/usage/health").json()
+    assert "gpt-6.3-astra" in health["codex_models"]
+    assert "ultra" in health["codex_model_efforts"].get("gpt-6.3-astra", [])
+
+    refreshed = client.post("/api/usage/refresh-models").json()
+    assert "gpt-6.3-astra" in refreshed["codex_models"]
+
+    agents = client.get("/api/agents").json()
+    for a in agents:
+        client.patch(f"/api/agents/{a['id']}", json={"engine": "mock"})
+
+    calls = {"n": 0}
+
+    def persistent_script(req):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            p = Path(req.workdir) / "step1.txt"
+            p.write_text("v1\n", encoding="utf-8")
+            return "初版已写好，准备运行二轮修复 [CONTINUE]"
+        p2 = Path(req.workdir) / "step2.txt"
+        p2.write_text("v2\n", encoding="utf-8")
+        return "全量验证已通过 [TASK_DONE]"
+
+    set_mock_runner(MockRunner(script_fn=persistent_script))
+
+    t = client.post(
+        "/api/tasks",
+        json={
+            "channel_id": "proj-demo",
+            "title": "持续模式验证",
+            "description": "自主推进直到通过",
+            "assigned_to_agent_id": "coder",
+        },
+    ).json()
+    res = client.post(
+        f"/api/tasks/{t['id']}/run?sync=true",
+        json={"persistent_mode": True, "max_iterations": 4},
+    )
+    assert res.status_code == 200
+    assert res.json()["status"] == "in_review"
+    assert calls["n"] == 2
+    assert "持续模式 第 2/4 轮" in res.json()["cli_logs"]
+
+    stop_res = client.post(f"/api/tasks/{t['id']}/stop")
+    assert stop_res.status_code == 200
+    assert stop_res.json()["task_id"] == t["id"]
+
+
+def test_agent_avatar_upload_and_mid_group_invite(client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import app.config as cfg
+
+    monkeypatch.setattr(cfg, "DATA_DIR", tmp_path)
+
+    # 1. Upload valid 1x1 PNG avatar via base64 data URL
+    png_1x1_b64 = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+        "+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    up = client.post(
+        "/api/agents/pm/avatar",
+        json={"data_url": f"data:image/png;base64,{png_1x1_b64}"},
+    )
+    assert up.status_code == 200
+    assert up.json()["avatar_url"].startswith("/api/agents/pm/avatar")
+
+    img_res = client.get("/api/agents/pm/avatar")
+    assert img_res.status_code == 200
+    assert img_res.headers["content-type"].startswith("image/png")
+
+    clr = client.delete("/api/agents/pm/avatar")
+    assert clr.status_code == 200
+    assert clr.json()["avatar_url"] == ""
+    assert client.get("/api/agents/pm/avatar").status_code == 404
+
+    # 2. Mid-group invite updates member list and emits notice message in group
+    ch = client.post(
+        "/api/channels",
+        json={"name": "中途拉人测试群", "member_agent_ids": ["pm"]},
+    ).json()
+    assert ch["member_agent_ids"] == ["pm"]
+
+    upd = client.patch(
+        f"/api/channels/{ch['id']}",
+        json={"member_agent_ids": ["pm", "coder"]},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["member_agent_ids"] == ["pm", "coder"]
+    msgs = client.get(f"/api/channels/{ch['id']}/messages").json()
+    assert any("已邀请" in m["content"] and "Coder-全栈开发" in m["content"] for m in msgs)
+
+
+def test_batch1_batch2_messages_attachments_and_override_engine(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import app.config as cfg
+
+    monkeypatch.setattr(cfg, "DATA_DIR", tmp_path)
+    agents = client.get("/api/agents").json()
+    for a in agents:
+        client.patch(f"/api/agents/{a['id']}", json={"engine": "mock"})
+
+    ch = client.post(
+        "/api/channels",
+        json={"name": "体验升级验证群", "member_agent_ids": ["pm"]},
+    ).json()
+
+    # 1. Upload image attachment and fetch it back
+    png_1x1_b64 = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+        "+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    att = client.post(
+        f"/api/channels/{ch['id']}/attachments",
+        json={"data_url": f"data:image/png;base64,{png_1x1_b64}", "filename": "shot.png"},
+    )
+    assert att.status_code == 200
+    att_data = att.json()
+    assert Path(att_data["path"]).is_file()
+    img_get = client.get(att_data["url"])
+    assert img_get.status_code == 200
+    assert img_get.headers["content-type"].startswith("image/png")
+
+    # 2. Send message with override_engine and image_paths
+    sent = client.post(
+        f"/api/channels/{ch['id']}/messages?sync=true",
+        json={
+            "content": f"@pm 看下截图\n\n![shot]({att_data['url']})",
+            "override_engine": "mock",
+            "image_paths": [att_data["path"]],
+            "max_rounds": 1,
+        },
+    )
+    assert sent.status_code == 200
+    msgs = client.get(f"/api/channels/{ch['id']}/messages").json()
+    assert len(msgs) >= 2
+
+    # 3. Delete single message, then clear remaining messages in channel
+    target_id = msgs[0]["id"]
+    del_one = client.delete(f"/api/channels/{ch['id']}/messages/{target_id}")
+    assert del_one.status_code == 200
+    after_one = client.get(f"/api/channels/{ch['id']}/messages").json()
+    assert all(m["id"] != target_id for m in after_one)
+
+    clr = client.delete(f"/api/channels/{ch['id']}/messages")
+    assert clr.status_code == 200
+    assert client.get(f"/api/channels/{ch['id']}/messages").json() == []
+
+
+def test_phase_a_quality_gates_spec_and_handoff(client: TestClient):
+    import sys
+    from app.services.runners import set_mock_runner
+    from app.services.runners.api_runner import MockRunner
+
+    agents = client.get("/api/agents").json()
+    for a in agents:
+        client.patch(f"/api/agents/{a['id']}", json={"engine": "mock"})
+
+    # 1. Create channel with an L1 deterministic quality gate
+    gate_cmd = f'"{sys.executable}" -c "from pathlib import Path; assert Path(\'ok.txt\').exists()"'
+    ch = client.post(
+        "/api/channels",
+        json={
+            "name": "PhaseA门禁测试群",
+            "member_agent_ids": ["coder", "qa"],
+            "quality_gates": [{"level": "L1", "name": "检查ok文件", "command": gate_cmd}],
+        },
+    ).json()
+    assert len(ch["quality_gates"]) == 1
+
+    # 2. Live SPEC read/write/append
+    spec0 = client.get(f"/api/channels/{ch['id']}/spec").json()
+    assert spec0["exists"] is False
+    spec1 = client.put(
+        f"/api/channels/{ch['id']}/spec",
+        json={"content": "# SPEC\n\n## 1. 目标与范围\n- 创建 ok.txt\n\n## 4. 群聊决策沉淀\n"},
+    ).json()
+    assert spec1["exists"] is True
+    spec2 = client.post(
+        f"/api/channels/{ch['id']}/spec/append",
+        json={"text": "必须通过 L1 门禁检查", "sender_name": "老板"},
+    ).json()
+    assert "必须通过 L1 门禁检查" in spec2["content"]
+
+    # 3. Persistent mode auto-repairs when L1 gate fails on round 1 even if agent claims [TASK_DONE]
+    calls = {"n": 0, "prompts": []}
+
+    def gate_repair_script(req):
+        calls["n"] += 1
+        calls["prompts"].append(req.prompt)
+        if calls["n"] == 1:
+            return "初稿已完成 [TASK_DONE]"
+        (Path(req.workdir) / "ok.txt").write_text("verified\n", encoding="utf-8")
+        return "已补齐 ok.txt 并通过检查 [TASK_DONE]"
+
+    set_mock_runner(MockRunner(script_fn=gate_repair_script))
+
+    t = client.post(
+        "/api/tasks",
+        json={
+            "channel_id": ch["id"],
+            "title": "PhaseA闭环验证",
+            "description": "生成 ok.txt",
+            "assigned_to_agent_id": "coder",
+        },
+    ).json()
+    run_res = client.post(
+        f"/api/tasks/{t['id']}/run?sync=true",
+        json={"persistent_mode": True, "max_iterations": 3},
+    )
+    assert run_res.status_code == 200
+    task_out = run_res.json()
+    assert calls["n"] == 2
+    assert "项目活契约 (.hub/SPEC.md)" in calls["prompts"][0]
+    assert "零 Token 门禁拦截报错" in calls["prompts"][1]
+    assert task_out["status"] == "in_review"
+    assert task_out["gate_results"][0]["ok"] is True
+    assert "ok.txt" in (task_out["handoff"].get("changed_files") or [])
+    assert "L1 检查ok文件" in (task_out["handoff"].get("verification") or "")
+
+    # 4. Manual gate re-run endpoint works cleanly
+    rerun = client.post(f"/api/tasks/{t['id']}/run-gates")
+    assert rerun.status_code == 200
+    assert rerun.json()["status"] == "in_review"
+    assert rerun.json()["gate_results"][0]["ok"] is True
+
+
+def test_phase_b_stream_dag_and_merge_preflight(client: TestClient, tmp_path: Path):
+    import subprocess
+    import time
+    from app.services.orchestrator import _extract_chat_stream_preview
+    from app.services.runners import set_mock_runner
+    from app.services.runners.agy_runner import _parse_agy_stream_event
+    from app.services.runners.api_runner import MockRunner
+
+    # 1. stream-json event parser & chat preview helper (including real agy nested schema)
+    p_init = _parse_agy_stream_event(
+        {"event": "init", "conversation_id": "conv-real-1", "init": {"model": "gemini-4-neon-high"}}
+    )
+    assert p_init["conversation_id"] == "conv-real-1" and p_init["text_delta"] == ""
+    p_su = _parse_agy_stream_event(
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "conv-real-1",
+                "step_index": 1,
+                "state": "ACTIVE",
+                "step_type": "agent_response",
+                "text_delta": "能说，在的。",
+            },
+        }
+    )
+    assert p_su["text_delta"] == "能说，在的。" and p_su["conversation_id"] == "conv-real-1"
+    p_res = _parse_agy_stream_event(
+        {
+            "event": "result",
+            "result": {
+                "conversation_id": "conv-real-1",
+                "status": "SUCCESS",
+                "response": "能说，在的。\n",
+                "usage": {"input_tokens": 16961, "output_tokens": 709, "cache_read_tokens": 0},
+            },
+        }
+    )
+    assert p_res["final_response"] == "能说，在的。"
+    assert p_res["conversation_id"] == "conv-real-1"
+    assert p_res["usage"]["input_tokens"] == 16961
+
+    p1 = _parse_agy_stream_event({"type": "content_block_delta", "delta": {"text": "你好，"}})
+    assert p1["text_delta"] == "你好，"
+    p2 = _parse_agy_stream_event({"type": "tool_use", "name": "ReadFile"})
+    assert p2["tool_notice"] == "[工具] ReadFile"
+    p3 = _parse_agy_stream_event(
+        {
+            "type": "result",
+            "response": "你好，世界",
+            "conversation_id": "conv-123",
+            "usage": {"input_tokens": 12, "output_tokens": 8, "cache_read_tokens": 40},
+        }
+    )
+    assert p3["final_response"] == "你好，世界"
+    assert p3["conversation_id"] == "conv-123"
+    assert p3["usage"]["cache_read_tokens"] == 40
+
+    codex_txt, codex_rep = _extract_chat_stream_preview(
+        "codex", '{"type":"item.completed","item":{"type":"agent_message","text":"Codex进度"}}'
+    )
+    assert codex_txt == "Codex进度" and codex_rep is True
+    agy_txt, agy_rep = _extract_chat_stream_preview(
+        "antigravity", '{"type":"content_block_delta","delta":{"text":"流式片段"}}'
+    )
+    assert agy_txt == "流式片段" and agy_rep is False
+
+    # 2. Switch agents to mock engine
+    agents = client.get("/api/agents").json()
+    for a in agents:
+        client.patch(f"/api/agents/{a['id']}", json={"engine": "mock"})
+
+    ch = client.post(
+        "/api/channels",
+        json={
+            "name": "PhaseB-DAG测试群",
+            "workspace_path": str(tmp_path / "dag-ws"),
+            "member_agent_ids": ["coder", "qa"],
+        },
+    ).json()
+
+    order: list[str] = []
+
+    def dag_script(req):
+        if "标题: 任务A" in req.prompt:
+            order.append("A")
+            (Path(req.workdir) / "a.txt").write_text("from A\n", encoding="utf-8")
+            return "A 完成 [TASK_DONE]"
+        order.append("B")
+        (Path(req.workdir) / "b.txt").write_text("from B\n", encoding="utf-8")
+        return "B 完成 [TASK_DONE]"
+
+    set_mock_runner(MockRunner(script_fn=dag_script))
+
+    t1 = client.post(
+        "/api/tasks",
+        json={
+            "channel_id": ch["id"],
+            "title": "任务A",
+            "description": "上游任务A",
+            "assigned_to_agent_id": "coder",
+        },
+    ).json()
+    t2 = client.post(
+        "/api/tasks",
+        json={
+            "channel_id": ch["id"],
+            "title": "任务B",
+            "description": "下游任务B",
+            "assigned_to_agent_id": "qa",
+            "depends_on": [t1["id"]],
+        },
+    ).json()
+    assert t2["depends_on"] == [t1["id"]]
+
+    # Cycle detection rejects t1 -> t2
+    cyc = client.patch(f"/api/tasks/{t1['id']}/dependencies", json={"depends_on": [t2["id"]]})
+    assert cyc.status_code == 400
+
+    # Running downstream before upstream completes is blocked
+    blocked_run = client.post(f"/api/tasks/{t2['id']}/run?sync=true")
+    assert blocked_run.status_code == 400
+
+    # Trigger DAG parallel scheduler: t1 starts immediately, then auto-triggers t2 on completion
+    dag_start = client.post(f"/api/tasks/channel/{ch['id']}/run-ready")
+    assert dag_start.status_code == 200
+    assert t1["id"] in dag_start.json()["started_task_ids"]
+    assert t2["id"] in dag_start.json()["waiting_task_ids"]
+
+    deadline = time.monotonic() + 10.0
+    final_tasks = {}
+    while time.monotonic() < deadline:
+        rows = client.get(f"/api/tasks?channel_id={ch['id']}").json()
+        final_tasks = {r["id"]: r for r in rows}
+        if (
+            final_tasks[t1["id"]]["status"] == "in_review"
+            and final_tasks[t2["id"]]["status"] == "in_review"
+        ):
+            break
+        time.sleep(0.1)
+
+    assert final_tasks[t1["id"]]["status"] == "in_review"
+    assert final_tasks[t2["id"]]["status"] == "in_review"
+    assert order == ["A", "B"]
+
+    # 3. git merge-tree zero-cost conflict preflight on a real git repository
+    gitws = tmp_path / "gitws"
+    gitws.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init"], cwd=str(gitws), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Tester"], cwd=str(gitws), check=True)
+    subprocess.run(["git", "config", "user.email", "tester@local"], cwd=str(gitws), check=True)
+    (gitws / "shared.txt").write_text("line1-base\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(gitws), check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=str(gitws), check=True, capture_output=True)
+
+    ch_git = client.post(
+        "/api/channels",
+        json={
+            "name": "PhaseB-MergePreflight",
+            "workspace_path": str(gitws),
+            "member_agent_ids": ["coder"],
+        },
+    ).json()
+
+    def git_script(req):
+        wt = Path(req.workdir)
+        if "标题: 无冲突分支" in req.prompt:
+            (wt / "clean_feature.txt").write_text("clean\n", encoding="utf-8")
+        else:
+            (wt / "shared.txt").write_text("line1-from-branch\n", encoding="utf-8")
+        subprocess.run(["git", "config", "user.name", "Worker"], cwd=str(wt), check=True)
+        subprocess.run(["git", "config", "user.email", "worker@local"], cwd=str(wt), check=True)
+        subprocess.run(["git", "add", "."], cwd=str(wt), check=True)
+        subprocess.run(["git", "commit", "-m", "worker commit"], cwd=str(wt), check=True, capture_output=True)
+        return "committed [TASK_DONE]"
+
+    set_mock_runner(MockRunner(script_fn=git_script))
+
+    tc_ok = client.post(
+        "/api/tasks",
+        json={
+            "channel_id": ch_git["id"],
+            "title": "无冲突分支",
+            "description": "无冲突功能",
+            "assigned_to_agent_id": "coder",
+        },
+    ).json()
+    assert client.post(f"/api/tasks/{tc_ok['id']}/run?sync=true").status_code == 200
+
+    tc_bad = client.post(
+        "/api/tasks",
+        json={
+            "channel_id": ch_git["id"],
+            "title": "冲突分支",
+            "description": "修改 shared.txt",
+            "assigned_to_agent_id": "coder",
+        },
+    ).json()
+    assert client.post(f"/api/tasks/{tc_bad['id']}/run?sync=true").status_code == 200
+
+    # Advance main branch on the same line of shared.txt to trigger a real 3-way conflict
+    (gitws / "shared.txt").write_text("line1-from-main\n", encoding="utf-8")
+    subprocess.run(["git", "add", "shared.txt"], cwd=str(gitws), check=True)
+    subprocess.run(["git", "commit", "-m", "main change"], cwd=str(gitws), check=True, capture_output=True)
+
+    pre_ok = client.get(f"/api/tasks/{tc_ok['id']}/merge-preflight")
+    assert pre_ok.status_code == 200
+    assert pre_ok.json()["can_merge"] is True
+    assert pre_ok.json()["conflicts"] == []
+
+    pre_bad = client.get(f"/api/tasks/{tc_bad['id']}/merge-preflight")
+    assert pre_bad.status_code == 200
+    bad_data = pre_bad.json()
+    assert bad_data["can_merge"] is False
+    assert any("shared.txt" in c for c in bad_data["conflicts"])
+    assert not (gitws / ".git" / "MERGE_HEAD").exists()
+
+    # Approving merge of conflicting branch returns 409 without dirtying main working tree
+    merge_fail = client.post(
+        f"/api/tasks/{tc_bad['id']}/review",
+        json={"action": "approve_merge", "comment": "try merge"},
+    )
+    assert merge_fail.status_code == 409
+    assert not (gitws / ".git" / "MERGE_HEAD").exists()
+    st_clean = subprocess.run(
+        ["git", "status", "--porcelain", "--", "shared.txt"],
+        cwd=str(gitws),
+        capture_output=True,
+        text=True,
+    )
+    assert st_clean.stdout.strip() == ""
+    assert (gitws / "shared.txt").read_text(encoding="utf-8") == "line1-from-main\n"
+
+
+def test_phase_c_hub_mcp_protocol_and_tools(client: TestClient, tmp_path: Path):
+    import json as _json
+    from app.services.runners.base import RunnerRequest
+    from app.services.runners.codex_runner import _build_cost_flags
+
+    # 1. Discovery & metadata endpoint
+    info = client.get("/api/mcp/info")
+    assert info.status_code == 200
+    tool_names = [t["name"] for t in info.json()["tools"]]
+    assert set(tool_names) == {
+        "hub_assign_task",
+        "hub_read_spec",
+        "hub_update_spec",
+        "hub_get_diff",
+        "hub_list_channels",
+        "hub_read_messages",
+        "hub_post_message",
+    }
+
+    # 2. JSON-RPC initialize & tools/list
+    init_res = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+    assert init_res.status_code == 200
+    assert init_res.json()["result"]["serverInfo"]["name"] == "hub-mcp"
+
+    list_res = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    assert list_res.status_code == 200
+    listed = list_res.json()["result"]["tools"]
+    assert len(listed) == 7 and all("inputSchema" in t for t in listed)
+
+    # 3. Call hub_update_spec & hub_read_spec
+    ch = client.post(
+        "/api/channels",
+        json={"name": "PhaseC-MCP群", "workspace_path": str(tmp_path / "mcp-ws")},
+    ).json()
+
+    upd_res = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "hub_update_spec",
+                "arguments": {"channel_id": ch["id"], "append_text": "MCP契约条目1", "sender_name": "架构师"},
+            },
+        },
+    )
+    assert upd_res.status_code == 200
+    assert upd_res.json()["result"]["isError"] is False
+
+    read_res = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "hub_read_spec", "arguments": {"channel_id": ch["id"]}},
+        },
+    )
+    assert read_res.status_code == 200
+    read_payload = _json.loads(read_res.json()["result"]["content"][0]["text"])
+    assert "MCP契约条目1" in read_payload["content"]
+
+    # 4. Call hub_assign_task & hub_get_diff
+    t_base = client.post(
+        "/api/tasks",
+        json={"channel_id": ch["id"], "title": "基础任务", "assigned_to_agent_id": "coder"},
+    ).json()
+    assign_res = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "hub_assign_task",
+                "arguments": {
+                    "channel_id": ch["id"],
+                    "title": "MCP结构化派单",
+                    "description": "强类型工具创建",
+                    "assigned_to_agent_id": "coder",
+                    "depends_on": [t_base["id"]],
+                },
+            },
+        },
+    )
+    assert assign_res.status_code == 200
+    assign_data = _json.loads(assign_res.json()["result"]["content"][0]["text"])
+    created_tid = assign_data["task"]["id"]
+    assert assign_data["task"]["depends_on"] == [t_base["id"]]
+
+    diff_res = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {"name": "hub_get_diff", "arguments": {"task_id": created_tid}},
+        },
+    )
+    assert diff_res.status_code == 200
+    diff_data = _json.loads(diff_res.json()["result"]["content"][0]["text"])
+    assert diff_data["task_id"] == created_tid
+    assert diff_data["depends_on"] == [t_base["id"]]
+
+    # 5. Error handling returns isError=True cleanly
+    err_res = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {"name": "hub_get_diff", "arguments": {"task_id": "missing-task"}},
+        },
+    )
+    assert err_res.status_code == 200
+    assert err_res.json()["result"]["isError"] is True
+
+    # 6. Codex work flags dynamically inject hub_mcp URL when provided
+    flags = _build_cost_flags(
+        RunnerRequest(prompt="hi", mode="work", mcp_url="http://127.0.0.1:18420/mcp")
+    )
+    assert any("mcp_servers.hub_mcp.url=" in f for f in flags)
+
+    # 7. Code review regressions: real spec mtime, duplicate run 409, and DAG persistent config
+    import time
+    from app.services.orchestrator import orchestrator as _orch
+    from app.services.spec_service import read_spec as _read_spec
+
+    spec_a = _read_spec(str(tmp_path / "mcp-ws"))["updated_at"]
+    time.sleep(0.02)
+    spec_b = _read_spec(str(tmp_path / "mcp-ws"))["updated_at"]
+    assert spec_a and spec_a == spec_b
+
+    _orch._active_task_ids.add(created_tid)
+    try:
+        dup_run = client.post(f"/api/tasks/{created_tid}/run?sync=true")
+        assert dup_run.status_code == 409
+    finally:
+        _orch._active_task_ids.discard(created_tid)
+
+    _orch.set_active_dag(ch["id"], True, 7)
+    assert _orch._active_dag_channels.get(ch["id"]) == (True, 7)
+    _orch._active_dag_channels.pop(ch["id"], None)
+
+
+def test_group_routing_failure_isolation_and_direct_name_call(client: TestClient):
+    from app.services.orchestrator import orchestrator as _orch
+    from app.services.runners import set_mock_runner
+    from app.services.runners.base import AgentRunner, RunnerRequest, RunnerResult
+    from app.services.runners.codex_runner import _build_cost_flags
+
+    # 1. Codex always bypasses approvals & broken Windows elevated sandbox in non-interactive exec
+    flags = _build_cost_flags(RunnerRequest(prompt="hi", mode="chat"))
+    assert "--dangerously-bypass-approvals-and-sandbox" in flags
+
+    # 2. Space-separated short name mentions and direct name calls without '@'
+    sample_members = [
+        {"id": "a1", "name": "策划 Claude "},
+        {"id": "a2", "name": "开发 gpt"},
+        {"id": "a3", "name": "审查助手"},
+    ]
+    assert _orch._parse_mentions("@策划 看看", sample_members) == ["a1"]
+    assert _orch._parse_name_calls("审查助手能不能说话", sample_members) == ["a3"]
+
+    # 3. Single bot failure does not kill remaining group members' turn
+    agents = client.get("/api/agents").json()
+    for a in agents:
+        client.patch(f"/api/agents/{a['id']}", json={"engine": "mock"})
+
+    ch = client.post(
+        "/api/channels",
+        json={"name": "容错路由测试群", "member_agent_ids": ["pm", "coder", "qa"], "max_rounds": 3},
+    ).json()
+
+    class FlakyMockRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            if "你的身份: Coder-全栈开发" in req.system_prompt:
+                return RunnerResult(ok=False, output="", engine="mock", error="simulated timeout")
+            if "你的身份: QA-测试审查" in req.system_prompt:
+                return RunnerResult(ok=True, output="QA 正常发言！", engine="mock", session_id="s-qa")
+            return RunnerResult(ok=True, output="PM 正常发言！", engine="mock", session_id="s-pm")
+
+    set_mock_runner(FlakyMockRunner())
+
+    res = client.post(
+        f"/api/channels/{ch['id']}/messages?sync=true",
+        json={"content": "大家打个招呼", "max_rounds": 3},
+    )
+    assert res.status_code == 200
+    msgs = client.get(f"/api/channels/{ch['id']}/messages").json()
+    senders = [(m["sender_type"], m["sender_id"]) for m in msgs]
+    assert ("agent", "pm") in senders
+    assert ("system", "system") in senders
+    assert ("agent", "qa") in senders
+
+    # Direct name call without '@' routes straight to QA
+    res2 = client.post(
+        f"/api/channels/{ch['id']}/messages?sync=true",
+        json={"content": "QA能不能说话", "max_rounds": 2},
+    )
+    assert res2.status_code == 200
+    msgs2 = client.get(f"/api/channels/{ch['id']}/messages").json()
+    assert msgs2[-1]["sender_id"] == "qa"
+
+    # 4. build_subprocess_env always protects localhost/127.0.0.1 in NO_PROXY
+    from app.config import build_subprocess_env
+
+    sub_env = build_subprocess_env()
+    assert "127.0.0.1" in sub_env.get("NO_PROXY", "")
+    assert "localhost" in sub_env.get("NO_PROXY", "")
+
+
+def test_p0_p1_p2_upgrades(client: TestClient, tmp_path):
+    from app.services.orchestrator import classify_cli_error
+    from app.services.runners import set_mock_runner
+    from app.services.runners.base import AgentRunner, RunnerRequest, RunnerResult
+
+    # 1. Semantic CLI error classification
+    assert classify_cli_error("429 Too Many Requests: quota exceeded", "codex")["kind"] == "quota_exhausted"
+    assert classify_cli_error("401 Unauthorized: not logged in", "antigravity")["kind"] == "auth_required"
+    assert classify_cli_error("Reconnecting... 3/5 (request timed out)", "codex")["kind"] == "network_timeout"
+    assert classify_cli_error("unknown model foo-bar", "codex")["kind"] == "model_not_found"
+
+    # 2. Health exposes portable default roots
+    health = client.get("/api/usage/health").json()
+    assert health.get("default_projects_root")
+    assert health.get("default_drive_root")
+
+    # Create a dedicated workspace with a markdown file and static index.html
+    ws_dir = tmp_path / "demo_proj"
+    ws_dir.mkdir(parents=True, exist_ok=True)
+    (ws_dir / "README.md").write_text("# Hello Preview\nKeySpecValue", encoding="utf-8")
+    (ws_dir / "index.html").write_text("<html><body>LOCAL_PREVIEW_OK</body></html>", encoding="utf-8")
+
+    for aid in ("pm", "qa"):
+        client.patch(f"/api/agents/{aid}", json={"engine": "mock"})
+
+    ch = client.post(
+        "/api/channels",
+        json={
+            "name": "P0P1P2测试群",
+            "description": "测试新能力",
+            "workspace_path": str(ws_dir),
+            "member_agent_ids": ["pm", "qa"],
+        },
+    ).json()
+
+    # 3. Direct Boss @mention of 2 agents runs in parallel, forbids [PASS], and persists cache_read_tokens
+    class UpgradeMockRunner(AgentRunner):
+        engine_name = "mock"
+        fail_qa_once = True
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            if "你的身份: QA-测试审查" in req.system_prompt:
+                if UpgradeMockRunner.fail_qa_once:
+                    UpgradeMockRunner.fail_qa_once = False
+                    return RunnerResult(ok=False, output="", engine="mock", error="429 quota exceeded")
+                return RunnerResult(
+                    ok=True,
+                    output="QA 重试成功，已确认通过！",
+                    engine="mock",
+                    input_tokens=10000,
+                    output_tokens=120,
+                    cache_read_tokens=9000,
+                )
+            # PM stubbornly returns [PASS] even when directly @mentioned -> must convert to "收到。"
+            return RunnerResult(
+                ok=True,
+                output="[PASS]",
+                engine="mock",
+                input_tokens=8000,
+                output_tokens=20,
+                cache_read_tokens=7200,
+            )
+
+    set_mock_runner(UpgradeMockRunner())
+    r = client.post(
+        f"/api/channels/{ch['id']}/messages?sync=true",
+        json={"content": "@pm @qa 不错👍", "max_rounds": 4},
+    )
+    assert r.status_code == 200
+    msgs = client.get(f"/api/channels/{ch['id']}/messages").json()
+    pm_msgs = [m for m in msgs if m["sender_id"] == "pm"]
+    assert len(pm_msgs) == 1
+    assert pm_msgs[0]["content"] == "收到。"
+    assert pm_msgs[0]["cache_read_tokens"] == 7200
+
+    err_msgs = [m for m in msgs if m["sender_type"] == "system" and (m.get("meta") or {}).get("is_error")]
+    assert len(err_msgs) == 1
+    err_msg = err_msgs[0]
+    assert err_msg["meta"]["failed_agent_id"] == "qa"
+    assert err_msg["meta"]["error_kind"] == "quota_exhausted"
+
+    # 4. Single-agent retry retries ONLY QA and deletes the resolved error bubble
+    retry_res = client.post(f"/api/channels/{ch['id']}/messages/{err_msg['id']}/retry", json={})
+    assert retry_res.status_code == 200
+    assert retry_res.json()["sender_id"] == "qa"
+    assert retry_res.json()["cache_read_tokens"] == 9000
+    msgs_after = client.get(f"/api/channels/{ch['id']}/messages").json()
+    assert not any(m["id"] == err_msg["id"] for m in msgs_after)
+    assert len([m for m in msgs_after if m["sender_id"] == "pm"]) == 1  # PM was NOT woken again
+
+    # 5. Pin message + full-text search
+    qa_msg_id = retry_res.json()["id"]
+    pinned = client.post(f"/api/channels/{ch['id']}/messages/{qa_msg_id}/pin").json()
+    assert pinned["is_pinned"] is True
+    hits = client.get("/api/system/messages/search", params={"q": "重试成功"}).json()
+    assert any(h["id"] == qa_msg_id for h in hits)
+
+    # 6. Local file preview security boundary + static web preview
+    f_ok = client.get(
+        "/api/system/local-file",
+        params={"path": "README.md", "channel_id": ch["id"]},
+    )
+    assert f_ok.status_code == 200
+    assert "KeySpecValue" in f_ok.json()["content"]
+
+    f_blocked = client.get(
+        "/api/system/local-file",
+        params={"path": r"C:\Windows\win.ini", "channel_id": ch["id"]},
+    )
+    assert f_blocked.status_code == 403
+
+    prev_status = client.get(f"/api/system/preview/{ch['id']}/status").json()
+    assert prev_status["has_static"] is True
+    prev_html = client.get(f"/preview-static/{ch['id']}/index.html")
+    assert prev_html.status_code == 200
+    assert "LOCAL_PREVIEW_OK" in prev_html.text
+
+    # 7. Team Preset export & import
+    exported = client.get("/api/system/presets/team").json()
+    assert exported["schema_version"] == "ai-company-hub.team-preset.v1"
+    assert len(exported["agents"]) >= 2
+    imp_res = client.post(
+        "/api/system/presets/team",
+        json={
+            "agents": [
+                {
+                    "name": "预设测试专家",
+                    "role_title": "性能调优",
+                    "system_prompt": "专注性能调优",
+                    "engine": "mock",
+                    "model": "mock-1",
+                    "reasoning_effort": "low",
+                }
+            ]
+        },
+    )
+    assert imp_res.status_code == 200
+    assert imp_res.json()["created"] == 1
+
+    # 8. External MCP (WorkBuddy) tools: hub_list_channels, hub_post_message, hub_read_messages
+    import json as _json
+
+    r_list = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 101, "method": "tools/call", "params": {"name": "hub_list_channels", "arguments": {}}},
+    )
+    assert r_list.status_code == 200
+    list_data = _json.loads(r_list.json()["result"]["content"][0]["text"])
+    assert any(c["channel_id"] == ch["id"] for c in list_data["channels"])
+
+    r_post = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 102,
+            "method": "tools/call",
+            "params": {
+                "name": "hub_post_message",
+                "arguments": {
+                    "channel_name": "P0P1P2测试群",
+                    "sender_name": "WorkBuddy",
+                    "content": "来自 WorkBuddy 的架构复核意见：建议加缓存。",
+                    "trigger_reply": False,
+                },
+            },
+        },
+    )
+    assert r_post.status_code == 200
+    post_data = _json.loads(r_post.json()["result"]["content"][0]["text"])
+    assert post_data["ok"] is True
+    assert post_data["channel_id"] == ch["id"]
+
+    r_read = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 103,
+            "method": "tools/call",
+            "params": {
+                "name": "hub_read_messages",
+                "arguments": {"channel_name": "P0P1P2测试群", "limit": 10},
+            },
+        },
+    )
+    assert r_read.status_code == 200
+    read_data = _json.loads(r_read.json()["result"]["content"][0]["text"])
+    assert any("来自 WorkBuddy 的架构复核意见" in m["content"] for m in read_data["messages"])
+
+
+def test_batch1_token_optimizations(client: TestClient):
+    from datetime import datetime, timedelta, timezone
+    from app.services.context_manager import build_incremental_group_context
+    from app.services.orchestrator import (
+        _pick_best_owner_agent,
+        _should_rotate_claude_session,
+        orchestrator as _orch,
+    )
+    from app.services.runners import set_mock_runner
+    from app.services.runners.base import AgentRunner, RunnerRequest, RunnerResult
+
+    # 1. Claude 5-min stale cache auto-rotation check
+    stale_ts = (datetime.now(timezone.utc) - timedelta(seconds=320)).isoformat()
+    fresh_ts = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()
+    assert _should_rotate_claude_session("antigravity", "claude-opus-5-5-medium", "cid-1", 55000, stale_ts) is True
+    assert _should_rotate_claude_session("antigravity", "claude-opus-5-5-medium", "cid-1", 55000, fresh_ts) is False
+    assert _should_rotate_claude_session("antigravity", "claude-opus-5-5-medium", "cid-1", 15000, stale_ts) is False
+    assert _should_rotate_claude_session("antigravity", "gemini-4-neon-medium", "cid-1", 90000, stale_ts) is False
+
+    # 2. Zero-token duty-based pre-routing avoids waking unrelated agents for [PASS]
+    for aid in ("pm", "coder", "qa"):
+        client.patch(f"/api/agents/{aid}", json={"engine": "mock"})
+    ch = client.post(
+        "/api/channels",
+        json={"name": "省流路由测试群", "member_agent_ids": ["pm", "coder", "qa"]},
+    ).json()
+
+    called_identities: list[str] = []
+
+    class CountingMockRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            for tag in ("Coder-全栈开发", "QA-测试审查", "PM-产品经理"):
+                if f"你的身份: {tag}" in req.system_prompt:
+                    called_identities.append(tag)
+            return RunnerResult(ok=True, output="收到，我来处理这个代码构建问题。", engine="mock", session_id="s-opt")
+
+    set_mock_runner(CountingMockRunner())
+    res = client.post(
+        f"/api/channels/{ch['id']}/messages?sync=true",
+        json={"content": "前端构建报错了，改一下代码并编译测试", "max_rounds": 4},
+    )
+    assert res.status_code == 200
+    # Must wake ONLY Coder (1 call, 0 wasted [PASS] wake-ups for PM & QA!)
+    assert called_identities == ["Coder-全栈开发"]
+
+    # 3. Incremental group context collapses verbose System CLI error dumps
+    _orch.insert_message(
+        channel_id=ch["id"],
+        sender_type="system",
+        sender_id="system",
+        sender_name="System",
+        content="[策划] 调用失败: agy CLI 退出码 3: " + ("X" * 800),
+    )
+    delta, _ = build_incremental_group_context(ch["id"], 0)
+    assert "X" * 200 not in delta
+    assert "调用失败" in delta
+
+
+def test_bugfixes_preview_pagination_upload_and_mention_priority(client: TestClient, tmp_path):
+    import base64
+    import urllib.request
+    from app.services.orchestrator import orchestrator as _orch
+    from app.services.runners import set_mock_runner
+    from app.services.runners.base import AgentRunner, RunnerRequest, RunnerResult
+
+    ws_dir = tmp_path / "vite_proj"
+    (ws_dir / "dist" / "assets").mkdir(parents=True, exist_ok=True)
+    (ws_dir / "dist" / "index.html").write_text(
+        '<html><script src="/assets/app.js"></script>VITE_ROOT_OK</html>', encoding="utf-8"
+    )
+    (ws_dir / "dist" / "assets" / "app.js").write_text("console.log('ASSET_OK');", encoding="utf-8")
+
+    for aid in ("pm", "coder"):
+        client.patch(f"/api/agents/{aid}", json={"engine": "mock"})
+    ch = client.post(
+        "/api/channels",
+        json={"name": "BugFix验证群", "workspace_path": str(ws_dir), "member_agent_ids": ["pm", "coder"]},
+    ).json()
+
+    # 1. Dedicated static preview server serves Vite `/assets/app.js` cleanly at root `/`
+    started = client.post(f"/api/system/preview/{ch['id']}/start")
+    assert started.status_code == 200
+    url = started.json()["url"]
+    assert url.startswith("http://127.0.0.1:")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(url, timeout=2) as r_idx:
+            assert "VITE_ROOT_OK" in r_idx.read().decode("utf-8")
+        with opener.open(url.rstrip("/") + "/assets/app.js", timeout=2) as r_js:
+            assert "ASSET_OK" in r_js.read().decode("utf-8")
+    finally:
+        stopped = client.post(f"/api/system/preview/{ch['id']}/stop")
+        assert stopped.status_code == 200 and stopped.json()["stopped"] is True
+
+    # 2. Message pagination (`before_id` & `around_id`)
+    ids = []
+    for i in range(1, 9):
+        m = _orch.insert_message(ch["id"], "user", "user", "老板", f"hist-{i}")
+        ids.append(m["id"])
+    page_older = client.get(f"/api/channels/{ch['id']}/messages", params={"limit": 3, "before_id": ids[5]}).json()
+    assert [m["content"] for m in page_older] == ["hist-3", "hist-4", "hist-5"]
+    around = client.get(f"/api/channels/{ch['id']}/messages", params={"around_id": ids[0]}).json()
+    assert any(m["id"] == ids[0] for m in around)
+
+    # 3. Workspace arbitrary file upload saves cleanly to `<ws>/uploads/`
+    b64 = base64.b64encode(b"PDF_DEMO_BYTES").decode("ascii")
+    up = client.post(
+        f"/api/channels/{ch['id']}/workspace-upload",
+        json={"filename": "brief.pdf", "data_base64": b64},
+    )
+    assert up.status_code == 200
+    up_data = up.json()
+    assert up_data["rel_path"] == "uploads/brief.pdf"
+    assert (ws_dir / "uploads" / "brief.pdf").read_bytes() == b"PDF_DEMO_BYTES"
+
+    # 4. `_save_session` resets `tool_profile` when rotating to a new `session_id`
+    _orch._save_session(ch["id"], "coder", "codex", "sess-old", 1, 100, 10, 0, scope="chat", tool_profile="pdf+shell")
+    _orch._save_session(ch["id"], "coder", "codex", "sess-new", 2, 50, 5, 0, scope="chat", tool_profile="")
+    sess_tuple = _orch._get_session(ch["id"], "coder", "codex", scope="chat")
+    assert sess_tuple[0] == "sess-new"
+    assert sess_tuple[5] == ""
+
+    # 5. Explicit `@pm` in message overrides a stale `override_agent_id="coder"`
+    called: list[str] = []
+
+    class PriorityRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            if "你的身份: PM-产品经理" in req.system_prompt:
+                called.append("pm")
+            if "你的身份: Coder-全栈开发" in req.system_prompt:
+                called.append("coder")
+            return RunnerResult(ok=True, output="收到", engine="mock")
+
+    set_mock_runner(PriorityRunner())
+    r = client.post(
+        f"/api/channels/{ch['id']}/messages?sync=true",
+        json={"content": "@pm 确认一下", "override_agent_id": "coder", "max_rounds": 2},
+    )
+    assert r.status_code == 200
+    assert called == ["pm"]
+
+
+def test_code_review_p0_concurrency_context_and_stop(client: TestClient):
+    import asyncio
+    from app.services.orchestrator import orchestrator as _orch
+    from app.services.runners import set_mock_runner
+    from app.services.runners.base import AgentRunner, RunnerRequest, RunnerResult
+
+    for aid in ("pm", "coder", "qa"):
+        client.patch(f"/api/agents/{aid}", json={"engine": "mock"})
+
+    ch = client.post(
+        "/api/channels",
+        json={"name": "CR-P0回归测试群", "member_agent_ids": ["pm", "qa", "coder"], "max_rounds": 4},
+    ).json()
+
+    # 1. Parallel Round 0 preserves sibling messages in incremental context & isolates unexpected exceptions
+    seen_prompts: dict[str, list[str]] = {"pm": [], "qa": []}
+    explode_coder = {"boom": True}
+
+    class ParallelContextRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            if "你的身份: Coder-全栈开发" in req.system_prompt and explode_coder["boom"]:
+                explode_coder["boom"] = False
+                raise RuntimeError("simulated unexpected boom")
+            if "你的身份: PM-产品经理" in req.system_prompt:
+                seen_prompts["pm"].append(req.prompt)
+                return RunnerResult(
+                    ok=True,
+                    output="PM_PARALLEL_FACT_ALPHA",
+                    engine="mock",
+                    session_id="sess-pm-p0",
+                    input_tokens=15000,
+                    output_tokens=40,
+                    usage_is_cumulative=True,
+                )
+            if "你的身份: QA-测试审查" in req.system_prompt:
+                seen_prompts["qa"].append(req.prompt)
+                qa_cum = 16000 if len(seen_prompts["qa"]) == 1 else 35000
+                return RunnerResult(
+                    ok=True,
+                    output="QA_PARALLEL_FACT_BETA",
+                    engine="mock",
+                    session_id="sess-qa-p0",
+                    input_tokens=qa_cum,
+                    output_tokens=50 * len(seen_prompts["qa"]),
+                    usage_is_cumulative=True,
+                )
+            return RunnerResult(ok=True, output="Coder ok", engine="mock", session_id="sess-coder-p0")
+
+    set_mock_runner(ParallelContextRunner())
+    # Round 1: Parallel @pm @qa @coder — Coder throws RuntimeError, PM & QA must still succeed
+    r1 = client.post(
+        f"/api/channels/{ch['id']}/messages?sync=true",
+        json={"content": "@pm @qa @coder 并行同步测试", "max_rounds": 4},
+    )
+    assert r1.status_code == 200
+    msgs1 = client.get(f"/api/channels/{ch['id']}/messages").json()
+    assert any("PM_PARALLEL_FACT_ALPHA" in m["content"] for m in msgs1)
+    assert any("QA_PARALLEL_FACT_BETA" in m["content"] for m in msgs1)
+    assert any("并发调用异常" in (m.get("meta") or {}).get("raw_error", "") for m in msgs1)
+
+    # Round 2: Wake @qa alone — QA MUST see PM's parallel reply (was skipped before P0-1 fix!)
+    # and MUST NOT get echoed its own QA_PARALLEL_FACT_BETA reply
+    r2 = client.post(
+        f"/api/channels/{ch['id']}/messages?sync=true",
+        json={"content": "@qa 你看到 PM 刚才说的了吗？", "max_rounds": 2},
+    )
+    assert r2.status_code == 200
+    assert len(seen_prompts["qa"]) == 2
+    assert "PM_PARALLEL_FACT_ALPHA" in seen_prompts["qa"][1]
+    assert "QA_PARALLEL_FACT_BETA" not in seen_prompts["qa"][1]
+
+    # Verify `last_turn_input_tokens` is tracked cleanly in session table
+    qa_sess = _orch._get_session(ch["id"], "qa", "mock", scope="chat")
+    assert qa_sess[0] == "sess-qa-p0"
+    assert qa_sess[7] > 0  # last_turn_input_tokens recorded
+
+    # 2. Retry drains messages queued while retry is in flight
+    err_msg = next(m for m in msgs1 if (m.get("meta") or {}).get("is_error"))
+    retry_started = asyncio.Event()
+    release_retry = asyncio.Event()
+
+    class SlowRetryRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            if not retry_started.is_set():
+                retry_started.set()
+                await release_retry.wait()
+                return RunnerResult(ok=True, output="CODER_RETRY_OK", engine="mock", session_id="s-r1")
+            return RunnerResult(ok=True, output="QUEUED_DRAINED_OK", engine="mock", session_id="s-r2")
+
+    set_mock_runner(SlowRetryRunner())
+
+    async def _exercise_retry_drain():
+        await _orch.retry_failed_message(ch["id"], err_msg["id"], wait_for_completion=False)
+        await asyncio.wait_for(retry_started.wait(), timeout=2.0)
+        # Queue a Boss message while retry is running
+        await _orch.handle_user_message(ch["id"], "@pm 重试期间排队的补充消息")
+        assert _orch.get_queue_size(ch["id"]) == 1
+        release_retry.set()
+        task = _orch._running_tasks.get(ch["id"])
+        assert task is not None
+        await asyncio.wait_for(task, timeout=3.0)
+
+    asyncio.run(_exercise_retry_drain())
+    msgs_after_retry = client.get(f"/api/channels/{ch['id']}/messages").json()
+    assert any("CODER_RETRY_OK" in m["content"] for m in msgs_after_retry)
+    assert any("QUEUED_DRAINED_OK" in m["content"] for m in msgs_after_retry)
+    assert _orch.get_queue_size(ch["id"]) == 0
+
+    # 3. `stop_task` cancels an in-flight `execute_task_worker` immediately and marks it blocked
+    work_started = asyncio.Event()
+
+    class HangingWorkRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            work_started.set()
+            await asyncio.sleep(30)
+            return RunnerResult(ok=True, output="never reached", engine="mock")
+
+    set_mock_runner(HangingWorkRunner())
+    t_hang = client.post(
+        "/api/tasks",
+        json={
+            "channel_id": ch["id"],
+            "title": "可取消长任务",
+            "description": "hangs until stopped",
+            "assigned_to_agent_id": "coder",
+        },
+    ).json()
+
+    async def _exercise_stop_task():
+        wt = asyncio.create_task(_orch.execute_task_worker(t_hang["id"]))
+        await asyncio.wait_for(work_started.wait(), timeout=3.0)
+        stopped = _orch.stop_task(t_hang["id"])
+        assert stopped is True
+        res_row = await asyncio.wait_for(wt, timeout=3.0)
+        return res_row
+
+    stopped_task = asyncio.run(_exercise_stop_task())
+    assert stopped_task["status"] == "blocked"
+    assert "手动停止" in stopped_task["cli_logs"]
+
+
+def test_code_review_p1_p2_paths_uploads_sniff_and_migration(client: TestClient, tmp_path: Path):
+    import sqlite3
+    from app.database import init_db
+    from app.routers.system_tools import _PREVIEW_SERVERS, _normalize_local_path
+    from app.services.orchestrator import orchestrator as _orch
+    from app.services.runners.base import RunnerRequest
+    from app.services.runners.codex_runner import (
+        _build_cost_flags_with_profile,
+        _sniff_workspace_capabilities,
+    )
+
+    ws_dir = tmp_path / "cr_ws"
+    (ws_dir / "dist").mkdir(parents=True, exist_ok=True)
+    (ws_dir / "dist" / "index.html").write_text("<html>CR_STATIC_OK</html>", encoding="utf-8")
+    (ws_dir / "README.md").write_text("# Demo", encoding="utf-8")
+
+    ch_a = client.post(
+        "/api/channels",
+        json={"name": "CR-P1群A", "workspace_path": str(ws_dir), "member_agent_ids": ["pm"]},
+    ).json()
+    ch_b = client.post(
+        "/api/channels",
+        json={"name": "CR-P1群B", "member_agent_ids": ["pm"]},
+    ).json()
+
+    # 1. `around_id` pagination still fetches prior messages in ch_a even when 40 messages from ch_b interleave
+    a1 = _orch.insert_message(ch_a["id"], "user", "user", "老板", "A-early-1")
+    a2 = _orch.insert_message(ch_a["id"], "user", "user", "老板", "A-early-2")
+    for i in range(40):
+        _orch.insert_message(ch_b["id"], "user", "user", "老板", f"B-noise-{i}")
+    a3 = _orch.insert_message(ch_a["id"], "user", "user", "老板", "A-target-3")
+    around_rows = client.get(
+        f"/api/channels/{ch_a['id']}/messages", params={"around_id": a3["id"]}
+    ).json()
+    around_ids = [m["id"] for m in around_rows]
+    assert a1["id"] in around_ids and a2["id"] in around_ids and a3["id"] in around_ids
+
+    # 2. Two-slash `file://D:/...` path normalization preserves drive letter on Windows
+    readme_abs = (ws_dir / "README.md").resolve()
+    two_slash_uri = "file://" + str(readme_abs).replace("\\", "/")
+    assert _normalize_local_path(two_slash_uri, channel_id=ch_a["id"]) == readme_abs
+
+    # 3. Streaming binary workspace upload + Windows reserved filename sanitization
+    up_bin = client.post(
+        f"/api/channels/{ch_a['id']}/workspace-upload",
+        params={"filename": "CON.txt"},
+        headers={"Content-Type": "application/octet-stream"},
+        content=b"STREAMED_BINARY_OK",
+    )
+    assert up_bin.status_code == 200
+    up_info = up_bin.json()
+    assert up_info["filename"].startswith("_CON")
+    assert Path(up_info["abs_path"]).read_bytes() == b"STREAMED_BINARY_OK"
+
+    # 4. Codex workspace sniffer prioritizes `uploads/` even when another dir has >160 files
+    assets_dir = ws_dir / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    for i in range(180):
+        (assets_dir / f"tile_{i:03d}.txt").write_text("x", encoding="utf-8")
+    (ws_dir / "uploads").mkdir(parents=True, exist_ok=True)
+    (ws_dir / "uploads" / "report.pdf").write_bytes(b"%PDF-1.4")
+    assert "pdf" in _sniff_workspace_capabilities(str(ws_dir))
+
+    # Chat mode mentioning `github` unlocks remote plugins (does not pass `--disable remote_plugin`)
+    gh_flags, gh_prof = _build_cost_flags_with_profile(
+        RunnerRequest(prompt="帮我用 github 插件看一下 PR", mode="chat", allow_native_skills=True)
+    )
+    assert "remote" in gh_prof
+    assert "remote_plugin" not in gh_flags
+
+    # 5. Deleting a channel stops its active preview server automatically
+    st = client.post(f"/api/system/preview/{ch_a['id']}/start")
+    assert st.status_code == 200
+    assert ch_a["id"] in _PREVIEW_SERVERS
+    del_ch = client.delete(f"/api/channels/{ch_a['id']}")
+    assert del_ch.status_code == 200
+    assert ch_a["id"] not in _PREVIEW_SERVERS
+
+    # 6. Legacy pre-scope `channel_agent_sessions` DB migration keeps `tool_profile` & `last_turn_input_tokens`
+    legacy_db = tmp_path / "legacy_pre_scope.db"
+    conn = sqlite3.connect(str(legacy_db))
+    conn.execute(
+        """
+        CREATE TABLE channel_agent_sessions (
+            channel_id TEXT NOT NULL,
+            agent_id TEXT NOT NULL,
+            engine TEXT NOT NULL,
+            session_id TEXT NOT NULL DEFAULT '',
+            last_synced_msg_id INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (channel_id, agent_id, engine)
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO channel_agent_sessions VALUES ('ch1', 'pm', 'codex', 's-old', 5, '2026-01-01T00:00:00+00:00')"
+    )
+    conn.commit()
+    conn.close()
+
+    init_db(legacy_db)
+    conn2 = sqlite3.connect(str(legacy_db))
+    cols = {r[1] for r in conn2.execute("PRAGMA table_info(channel_agent_sessions)").fetchall()}
+    row = conn2.execute(
+        "SELECT scope, session_id, tool_profile, last_turn_input_tokens, rules_hash FROM channel_agent_sessions WHERE channel_id='ch1'"
+    ).fetchone()
+    conn2.close()
+    assert {"scope", "tool_profile", "last_turn_input_tokens", "rules_hash"}.issubset(cols)
+    assert row == ("chat", "s-old", "", 0, "")
+
+
+def test_windows_no_console_window_guard():
+    import ast
+    import subprocess
+    import sys
+    from app.config import hidden_subprocess_kwargs
+
+    if sys.platform == "win32":
+        kw = hidden_subprocess_kwargs()
+        assert kw.get("creationflags") == subprocess.CREATE_NO_WINDOW
+        assert kw.get("startupinfo") is not None
+
+    # Static guard: every subprocess call in backend/app must suppress CMD console windows on Windows
+    # (only GUI file-manager openers like explorer.exe / open / xdg-open are exempt).
+    app_root = Path(__file__).resolve().parents[1] / "app"
+    exempt_gui = {"explorer.exe", "open", "xdg-open"}
+    offenders: list[str] = []
+    for py_file in app_root.rglob("*.py"):
+        src = py_file.read_text(encoding="utf-8")
+        tree = ast.parse(src, filename=str(py_file))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func_name = ""
+            if isinstance(node.func, ast.Attribute):
+                func_name = node.func.attr
+            if func_name not in {"run", "Popen", "create_subprocess_exec", "create_subprocess_shell"}:
+                continue
+            # Filter out runner.run(...) and non-subprocess calls
+            if func_name == "run":
+                if not (isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"):
+                    continue
+            if func_name == "Popen":
+                if not (isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"):
+                    continue
+            # Check if exempt GUI shell opener (first list element is explorer.exe / open / xdg-open)
+            if node.args and isinstance(node.args[0], ast.List) and node.args[0].elts:
+                first = node.args[0].elts[0]
+                if isinstance(first, ast.Constant) and str(first.value) in exempt_gui:
+                    continue
+            has_guard = False
+            for kw_arg in node.keywords:
+                if kw_arg.arg == "creationflags":
+                    has_guard = True
+                if kw_arg.arg is None and "hidden_subprocess_kwargs" in ast.unparse(kw_arg.value):
+                    has_guard = True
+            if not has_guard:
+                offenders.append(f"{py_file.name}:{node.lineno} ({func_name})")
+    assert offenders == [], f"Subprocess calls missing Windows CREATE_NO_WINDOW guard: {offenders}"
+
+
+def test_context_middle_compression_pinned_and_rules_delta(client: TestClient):
+    from app.database import db_session
+    from app.services.context_manager import (
+        build_agent_prompt,
+        build_incremental_group_context,
+    )
+    from app.services.orchestrator import orchestrator as _orch
+    from app.services.runners import set_mock_runner
+    from app.services.runners.base import AgentRunner, RunnerRequest, RunnerResult
+
+    for aid in ("pm", "coder"):
+        client.patch(f"/api/agents/{aid}", json={"engine": "mock"})
+
+    ch = client.post(
+        "/api/channels",
+        json={"name": "上下文升级测试群", "window_size": 4, "member_agent_ids": ["pm", "coder"]},
+    ).json()
+
+    # 1. Incremental context compresses middle chatter & folds short acks while preserving newest trigger & pinned middle item
+    _orch.insert_message(ch["id"], "agent", "pm", "PM-产品经理", "收到")
+    _orch.insert_message(ch["id"], "agent", "pm", "PM-产品经理", "好的👍")
+    mid_pin = _orch.insert_message(
+        ch["id"], "user", "user", "老板 (You)", "MIDDLE_PINNED_ARCH_DECISION：核心接口必须幂等", is_pinned=True
+    )
+    for i in range(10):
+        _orch.insert_message(
+            ch["id"],
+            "agent",
+            "pm",
+            "PM-产品经理",
+            f"第{i}段中间讨论详情：" + ("方案分析细节" * 28),
+        )
+    _orch.insert_message(ch["id"], "agent", "pm", "PM-产品经理", "明白！")
+    _orch.insert_message(
+        ch["id"],
+        "user",
+        "user",
+        "老板 (You)",
+        "@coder FINAL_TRIGGER_COMMAND_XYZ 请立即按最新结论实现接口",
+    )
+
+    delta, latest_id = build_incremental_group_context(
+        ch["id"], last_synced_msg_id=0, max_chars=1200, exclude_agent_id="coder"
+    )
+    assert latest_id > mid_pin["id"]
+    assert "FINAL_TRIGGER_COMMAND_XYZ" in delta
+    assert "中间讨论压缩摘要" in delta
+    assert "已折叠" in delta
+    assert "MIDDLE_PINNED_ARCH_DECISION" in delta
+    assert len(delta) <= 1350
+
+    # 2. Cold-start `build_agent_prompt` keeps pinned message alive even after rolling out of `window_size=4`
+    with db_session() as conn:
+        coder_row = conn.execute("SELECT * FROM agents WHERE id='coder'").fetchone()
+        pm_row = conn.execute("SELECT * FROM agents WHERE id='pm'").fetchone()
+    _, cold_user_prompt, _ = build_agent_prompt(ch["id"], coder_row, [pm_row, coder_row])
+    assert "【群置顶关键信息（长期保活）】" in cold_user_prompt
+    assert "MIDDLE_PINNED_ARCH_DECISION" in cold_user_prompt
+
+    # 3. Resumed long-session spends 0 extra tokens when rules unchanged, and immediately injects deltas when prompt/memory/pin change
+    ch2 = client.post(
+        "/api/channels",
+        json={"name": "热会话规则同步群", "window_size": 4, "member_agent_ids": ["pm"]},
+    ).json()
+    captured_prompts: list[str] = []
+
+    class CaptureRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            captured_prompts.append(req.prompt)
+            return RunnerResult(
+                ok=True,
+                output=f"收到第{len(captured_prompts)}轮",
+                engine="mock",
+                session_id="sess-rules-sync",
+                input_tokens=1000 * len(captured_prompts),
+                output_tokens=20,
+                usage_is_cumulative=True,
+            )
+
+    set_mock_runner(CaptureRunner())
+    # Turn 1: cold start
+    m1 = client.post(
+        f"/api/channels/{ch2['id']}/messages?sync=true",
+        json={"content": "@pm 第一轮启动", "max_rounds": 1},
+    ).json()
+    # Turn 2: resumed with NO changes -> zero rule delta headers
+    client.post(
+        f"/api/channels/{ch2['id']}/messages?sync=true",
+        json={"content": "@pm 第二轮无变更", "max_rounds": 1},
+    )
+    assert len(captured_prompts) == 2
+    assert "【角色设定已更新" not in captured_prompts[1]
+    assert "【记忆库已更新" not in captured_prompts[1]
+    assert "【群置顶关键信息" not in captured_prompts[1]
+
+    # Now mutate system_prompt, memory, AND pin m1 WITHOUT resetting session!
+    client.patch("/api/agents/pm", json={"system_prompt": "UPDATED_PROMPT_RULE_777：输出不超过三行"})
+    client.post(
+        "/api/memories",
+        json={"category": "style", "content": "LIVE_MEMORY_RULE_888：结论放最前面", "agent_id": "pm", "pinned": True},
+    )
+    client.post(f"/api/channels/{ch2['id']}/messages/{m1['id']}/pin")
+
+    # Turn 3: resumed -> all 3 updates must be injected immediately!
+    client.post(
+        f"/api/channels/{ch2['id']}/messages?sync=true",
+        json={"content": "@pm 第三轮验证即时生效", "max_rounds": 1},
+    )
+    assert len(captured_prompts) == 3
+    assert "【角色设定已更新" in captured_prompts[2]
+    assert "UPDATED_PROMPT_RULE_777" in captured_prompts[2]
+    assert "【记忆库已更新" in captured_prompts[2]
+    assert "LIVE_MEMORY_RULE_888" in captured_prompts[2]
+    assert "【群置顶关键信息（长期保活）】" in captured_prompts[2]
+
+    # Turn 4: resumed again with NO further changes -> back to 0 extra rule tokens!
+    client.post(
+        f"/api/channels/{ch2['id']}/messages?sync=true",
+        json={"content": "@pm 第四轮恢复零增量", "max_rounds": 1},
+    )
+    assert len(captured_prompts) == 4
+    assert "【角色设定已更新" not in captured_prompts[3]
+    assert "【记忆库已更新" not in captured_prompts[3]
+    assert "【群置顶关键信息" not in captured_prompts[3]
+
+    # Turn 5: pinning a brand-new message already inside delta_ctx does NOT duplicate it in rules_delta
+    fresh_msg = _orch.insert_message(ch2["id"], "user", "user", "老板 (You)", "FRESH_PIN_SINGLE_COPY", is_pinned=True)
+    assert fresh_msg["is_pinned"] is True
+    client.post(
+        f"/api/channels/{ch2['id']}/messages?sync=true",
+        json={"content": "@pm 第五轮验证新置顶不重复", "max_rounds": 1},
+    )
+    assert len(captured_prompts) == 5
+    assert captured_prompts[4].count("FRESH_PIN_SINGLE_COPY") == 1
+
+
+
+
+
+
+

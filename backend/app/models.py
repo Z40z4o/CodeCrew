@@ -1,0 +1,329 @@
+from __future__ import annotations
+
+from typing import Literal, Optional
+from pydantic import BaseModel, Field
+
+
+EngineType = Literal["codex", "antigravity", "openai_compat", "mock"]
+EffortType = Literal["none", "low", "medium", "high", "xhigh", "max", "ultra"]
+ChannelType = Literal["group", "dm"]
+SandboxModeType = Literal["local_worktree", "docker_sandbox", "remote_sandbox"]
+TaskStatusType = Literal["todo", "running", "in_review", "done", "blocked"]
+MemoryCategory = Literal["style", "workflow", "tech", "taboo", "general"]
+IntegrationProvider = Literal["feishu", "slack", "discord"]
+
+
+class AgentBase(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+    role_title: str = Field(..., min_length=1, max_length=80)
+    avatar_color: str = "#3370ff"
+    avatar_url: str = ""
+    system_prompt: str = Field(..., min_length=1)
+    engine: EngineType = "codex"
+    model: str = ""
+    reasoning_effort: EffortType = "low"
+    can_execute_code: bool = False
+    allow_native_skills: bool = True
+    enabled_skills: list[str] = Field(default_factory=list)
+    enabled_plugins: list[str] = Field(default_factory=list)
+
+
+class AgentCreate(AgentBase):
+    pass
+
+
+class AgentUpdate(BaseModel):
+    name: Optional[str] = None
+    role_title: Optional[str] = None
+    avatar_color: Optional[str] = None
+    avatar_url: Optional[str] = None
+    system_prompt: Optional[str] = None
+    engine: Optional[EngineType] = None
+    model: Optional[str] = None
+    reasoning_effort: Optional[EffortType] = None
+    can_execute_code: Optional[bool] = None
+    allow_native_skills: Optional[bool] = None
+    enabled_skills: Optional[list[str]] = None
+    enabled_plugins: Optional[list[str]] = None
+
+
+class AgentOut(AgentBase):
+    id: str
+    created_at: str
+
+
+class AvatarUploadRequest(BaseModel):
+    data_url: str = Field(..., min_length=10)
+
+
+class QualityGate(BaseModel):
+    level: str = "L1"
+    name: str
+    command: str
+
+
+class ChannelCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    description: str = ""
+    max_rounds: int = Field(default=4, ge=1, le=20)
+    window_size: int = Field(default=10, ge=4, le=40)
+    workspace_path: str = ""
+    github_url: str = ""
+    drive_sync_path: str = ""
+    sandbox_mode: SandboxModeType = "local_worktree"
+    sandbox_image: str = "python:3.12-slim"
+    sandbox_endpoint: str = ""
+    archived: bool = False
+    quality_gates: list[QualityGate] = Field(default_factory=list)
+    member_agent_ids: list[str] = Field(default_factory=list)
+
+
+class ChannelUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    max_rounds: Optional[int] = Field(default=None, ge=1, le=20)
+    window_size: Optional[int] = Field(default=None, ge=4, le=40)
+    workspace_path: Optional[str] = None
+    github_url: Optional[str] = None
+    drive_sync_path: Optional[str] = None
+    sandbox_mode: Optional[SandboxModeType] = None
+    sandbox_image: Optional[str] = None
+    sandbox_endpoint: Optional[str] = None
+    archived: Optional[bool] = None
+    quality_gates: Optional[list[QualityGate]] = None
+    member_agent_ids: Optional[list[str]] = None
+
+
+class ChannelOut(BaseModel):
+    id: str
+    name: str
+    type: ChannelType
+    dm_agent_id: Optional[str] = None
+    description: str
+    max_rounds: int
+    window_size: int
+    rolling_summary: str
+    workspace_path: str
+    github_url: str
+    drive_sync_path: str
+    sandbox_mode: SandboxModeType = "local_worktree"
+    sandbox_image: str = "python:3.12-slim"
+    sandbox_endpoint: str = ""
+    archived: bool = False
+    quality_gates: list[QualityGate] = Field(default_factory=list)
+    member_agent_ids: list[str]
+    created_at: str
+
+
+class SpecUpdateRequest(BaseModel):
+    content: str
+
+
+class SpecAppendRequest(BaseModel):
+    text: str = Field(..., min_length=1)
+    sender_name: str = ""
+
+
+class SendMessageRequest(BaseModel):
+    content: str = Field(..., min_length=1)
+    override_agent_id: Optional[str] = None
+    override_engine: Optional[EngineType] = None
+    override_model: Optional[str] = None
+    override_effort: Optional[EffortType] = None
+    max_rounds: Optional[int] = Field(default=None, ge=1, le=20)
+    image_paths: list[str] = Field(default_factory=list)
+    interrupt: bool = False
+
+
+class RetryMessageRequest(BaseModel):
+    override_engine: Optional[EngineType] = None
+    override_model: Optional[str] = None
+    override_effort: Optional[EffortType] = None
+
+
+class AttachmentUploadRequest(BaseModel):
+    data_url: str = Field(..., min_length=10)
+    filename: str = "image.png"
+
+
+class WorkspaceFileUploadRequest(BaseModel):
+    filename: str = Field(..., min_length=1, max_length=180)
+    data_base64: str = Field(..., min_length=1)
+
+
+class MessageOut(BaseModel):
+    id: int
+    channel_id: str
+    sender_type: Literal["user", "agent", "system"]
+    sender_id: str
+    sender_name: str
+    content: str
+    model_used: str = ""
+    effort_used: str = ""
+    est_input_tokens: int = 0
+    est_output_tokens: int = 0
+    cache_read_tokens: int = 0
+    is_pinned: bool = False
+    meta: dict = Field(default_factory=dict)
+    task_id: Optional[str] = None
+    created_at: str
+
+
+class TaskCreate(BaseModel):
+    channel_id: str
+    title: str = Field(..., min_length=1, max_length=140)
+    description: str = ""
+    assigned_by_agent_id: str = "user"
+    assigned_to_agent_id: str
+    depends_on: list[str] = Field(default_factory=list)
+    auto_run: bool = False
+
+
+class TaskDepsUpdateRequest(BaseModel):
+    depends_on: list[str] = Field(default_factory=list)
+
+
+class TaskRunRequest(BaseModel):
+    override_model: Optional[str] = None
+    override_effort: Optional[EffortType] = None
+    persistent_mode: bool = False
+    max_iterations: int = Field(default=5, ge=1, le=12)
+    force: bool = False
+
+
+class TaskReviewRequest(BaseModel):
+    action: Literal["approve", "approve_merge", "reject"]
+    reviewer_id: str = "user"
+    comment: str = ""
+
+
+class TaskCrossReviewRequest(BaseModel):
+    reviewer_agent_id: str = "qa"
+
+
+class TaskOut(BaseModel):
+    id: str
+    channel_id: str
+    title: str
+    description: str
+    assigned_by_agent_id: str
+    assigned_to_agent_id: str
+    status: TaskStatusType
+    branch_name: str
+    worktree_path: str
+    git_diff: str
+    cli_logs: str
+    engine_used: str
+    model_used: str
+    effort_used: str
+    gate_results: list[dict] = Field(default_factory=list)
+    handoff: dict = Field(default_factory=dict)
+    depends_on: list[str] = Field(default_factory=list)
+    created_at: str
+    updated_at: str
+
+
+class MergePreflightOut(BaseModel):
+    ok: bool
+    can_merge: bool
+    base_branch: str
+    branch_name: str
+    conflicts: list[str] = Field(default_factory=list)
+    uncommitted_files: list[str] = Field(default_factory=list)
+    summary: str
+    raw_output: str = ""
+
+
+class MemoryCreate(BaseModel):
+    category: MemoryCategory = "general"
+    content: str = Field(..., min_length=1, max_length=500)
+    agent_id: str = ""
+    pinned: bool = False
+    confidence: float = Field(default=0.9, ge=0.0, le=1.0)
+
+
+class MemoryUpdate(BaseModel):
+    category: Optional[MemoryCategory] = None
+    content: Optional[str] = None
+    pinned: Optional[bool] = None
+    confidence: Optional[float] = None
+
+
+class MemoryOut(BaseModel):
+    id: str
+    category: MemoryCategory
+    content: str
+    source_channel_id: str
+    agent_id: str = ""
+    confidence: float
+    pinned: bool
+    updated_at: str
+
+
+class SessionOut(BaseModel):
+    channel_id: str
+    agent_id: str
+    engine: str
+    scope: str = "chat"
+    session_id: str
+    last_synced_msg_id: int
+    last_cum_input_tokens: int = 0
+    last_cum_output_tokens: int = 0
+    last_cum_cache_read_tokens: int = 0
+    last_turn_input_tokens: int = 0
+    updated_at: str
+
+
+class SkillOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    source: str
+    plugin_name: str = ""
+    path: str
+
+
+class PluginOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    path: str
+    skills: list[str]
+    mcp_servers: list[str]
+
+
+class IntegrationCreate(BaseModel):
+    provider: IntegrationProvider = "feishu"
+    name: str = Field(..., min_length=1, max_length=80)
+    webhook_url: str = ""
+    enabled: bool = True
+    notify_on_task_done: bool = True
+    notify_on_approval: bool = True
+    notify_on_round_end: bool = False
+    default_channel_id: str = "proj-demo"
+
+
+class IntegrationUpdate(BaseModel):
+    name: Optional[str] = None
+    webhook_url: Optional[str] = None
+    enabled: Optional[bool] = None
+    notify_on_task_done: Optional[bool] = None
+    notify_on_approval: Optional[bool] = None
+    notify_on_round_end: Optional[bool] = None
+    default_channel_id: Optional[str] = None
+
+
+class IntegrationOut(IntegrationCreate):
+    id: str
+    updated_at: str
+
+
+class BudgetUpdate(BaseModel):
+    daily_token_budget: int = Field(..., ge=1000, le=50000000)
+
+
+class OrchestratorConfig(BaseModel):
+    mode: Literal["rule_based", "llm"] = "rule_based"
+    engine: EngineType = "antigravity"
+    model: str = "gemini-pro-orchestrator-neon"
+    reasoning_effort: EffortType = "low"
