@@ -6,10 +6,14 @@ set "ACH_DB_PATH=%ACH_DATA_DIR%\company.db"
 set "ACH_PROJECTS_ROOT=%CD%\workspaces"
 set "ACH_DRIVE_ROOT=%CD%\drive-sync"
 set "PY=%CD%\backend\.venv\Scripts\python.exe"
-if not exist "%PY%" set "PY=%CD%\..\ai-company-hub\backend\.venv\Scripts\python.exe"
-if not exist "%PY%" set "PY=D:\agy-projects\ai-company-hub\backend\.venv\Scripts\python.exe"
+
 if not exist "%PY%" (
   echo No Python environment found. Run Setup-CodeCrew.cmd first.
+  pause
+  exit /b 1
+)
+if not exist "%CD%\frontend\dist\index.html" (
+  echo Frontend build not found. Run Setup-CodeCrew.cmd first.
   pause
   exit /b 1
 )
