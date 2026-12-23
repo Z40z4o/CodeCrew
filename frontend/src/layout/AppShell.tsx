@@ -88,22 +88,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             closeMobile();
           }}
           className="flex items-center gap-2.5 min-w-0 group"
-          title="AI Company Hub"
+          title="CodeCrew"
         >
           <div className="w-8 h-8 rounded-xl bg-[var(--cta-bg)] text-[var(--cta-ink)] flex items-center justify-center shadow-[var(--shadow-cta)] shrink-0 relative overflow-hidden group-hover:scale-[1.03] transition-transform">
             <span
               className="w-2.5 h-2.5 rounded-full absolute top-1.5 right-1.5"
               style={{ background: "var(--accent)" }}
             />
-            <span className="font-bold text-[12px] tracking-tighter">AI</span>
+            <span className="font-bold text-[12px] tracking-tighter">CC</span>
           </div>
           {!compact && (
             <div className="min-w-0 text-left">
               <div className="text-[13.5px] font-bold tracking-[-0.025em] text-[var(--ink-primary)] truncate leading-tight">
-                AI Company Hub
+                CodeCrew
               </div>
               <div className="text-[10.5px] text-[var(--ink-muted)] truncate">
-                {tr("个人 AI 虚拟公司", "Personal AI Studio")}
+                {tr("AI 研发团队工作台", "Multi-Agent Studio")}
               </div>
             </div>
           )}
@@ -540,7 +540,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               className="inline-flex items-center gap-1.5 text-[13.5px] font-bold tracking-[-0.02em] text-[var(--ink-primary)]"
             >
               <Compass className="w-4 h-4 text-[var(--accent)]" />
-              <span>AI Company Hub</span>
+              <span>CodeCrew</span>
             </button>
             <button
               type="button"

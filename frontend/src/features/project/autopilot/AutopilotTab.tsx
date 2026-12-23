@@ -367,6 +367,8 @@ export function AutopilotTab({ channel }: { channel: Channel }) {
                           try {
                             setDetail(await api.pauseMission(detail.id));
                             await refreshGlobals();
+                          } catch (e) {
+                            pushToast(String(e), "danger");
                           } finally {
                             setBusy(false);
                           }
@@ -386,6 +388,8 @@ export function AutopilotTab({ channel }: { channel: Channel }) {
                           try {
                             setDetail(await api.stopMission(detail.id));
                             await refreshGlobals();
+                          } catch (e) {
+                            pushToast(String(e), "danger");
                           } finally {
                             setBusy(false);
                           }
@@ -405,6 +409,8 @@ export function AutopilotTab({ channel }: { channel: Channel }) {
                         try {
                           setDetail(await api.refreshMissionDigest(detail.id));
                           pushToast(tr("1 分钟高管简报已刷新", "Executive Digest refreshed"), "success");
+                        } catch (e) {
+                          pushToast(String(e), "danger");
                         } finally {
                           setBusy(false);
                         }
@@ -419,9 +425,13 @@ export function AutopilotTab({ channel }: { channel: Channel }) {
                       title={tr("删除该托管记录", "Delete mission")}
                       onClick={async () => {
                         if (!window.confirm(tr(`删除托管目标「${detail.title}」吗？`, `Delete "${detail.title}"?`))) return;
-                        await api.deleteMission(detail.id);
-                        await refreshGlobals();
-                        pushToast(tr("已删除托管目标", "Mission deleted"), "info");
+                        try {
+                          await api.deleteMission(detail.id);
+                          await refreshGlobals();
+                          pushToast(tr("已删除托管目标", "Mission deleted"), "info");
+                        } catch (e) {
+                          pushToast(String(e), "danger");
+                        }
                       }}
                     >
                       <Trash2 className="w-3.5 h-3.5" />

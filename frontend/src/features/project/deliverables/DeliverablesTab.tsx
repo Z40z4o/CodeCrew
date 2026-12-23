@@ -100,6 +100,8 @@ export function DeliverablesTab({
       await refreshAll();
       await loadData();
       pushToast(tr("项目交付与门禁配置已保存", "Deliverables & gates saved"), "success");
+    } catch (err) {
+      pushToast(String(err), "danger");
     } finally {
       setSavingConfig(false);
     }
@@ -123,7 +125,11 @@ export function DeliverablesTab({
               <Globe className="w-3.5 h-3.5" />
               {tr("一键本地预览", "Live Preview")}
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => api.openFolder(channel.id, "workspace")}>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => api.openFolder(channel.id, "workspace").catch((e) => pushToast(String(e), "danger"))}
+            >
               <FolderOpen className="w-3.5 h-3.5" />
               {tr("打开文件夹", "Open Folder")}
             </Button>
@@ -152,8 +158,12 @@ export function DeliverablesTab({
                     key={f.path}
                     type="button"
                     onClick={async () => {
-                      const res = await api.previewFile(channel.id, "workspace", f.path);
-                      setPreviewFile({ path: res.path, content: res.content });
+                      try {
+                        const res = await api.previewFile(channel.id, "workspace", f.path);
+                        setPreviewFile({ path: res.path, content: res.content });
+                      } catch (err) {
+                        pushToast(String(err), "danger");
+                      }
                     }}
                     className="w-full px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] flex items-center justify-between gap-2 text-[12px] text-left transition"
                   >
@@ -176,7 +186,11 @@ export function DeliverablesTab({
                 {tr(`归档交付物 (${artifacts?.drive_files.length || 0})`, `Archived Deliverables (${artifacts?.drive_files.length || 0})`)}
               </span>
               {drivePath && (
-                <Button size="xs" variant="ghost" onClick={() => api.openFolder(channel.id, "drive")}>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => api.openFolder(channel.id, "drive").catch((e) => pushToast(String(e), "danger"))}
+                >
                   {tr("打开目录", "Open")}
                 </Button>
               )}
@@ -192,8 +206,12 @@ export function DeliverablesTab({
                     key={f.path}
                     type="button"
                     onClick={async () => {
-                      const res = await api.previewFile(channel.id, "drive", f.path);
-                      setPreviewFile({ path: res.path, content: res.content });
+                      try {
+                        const res = await api.previewFile(channel.id, "drive", f.path);
+                        setPreviewFile({ path: res.path, content: res.content });
+                      } catch (err) {
+                        pushToast(String(err), "danger");
+                      }
                     }}
                     className="w-full px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] flex items-center justify-between gap-2 text-[12px] text-left transition"
                   >
@@ -229,6 +247,8 @@ export function DeliverablesTab({
                 try {
                   await api.saveSpec(channel.id, specContent);
                   pushToast(tr("项目方案 SPEC 已保存", "SPEC saved"), "success");
+                } catch (err) {
+                  pushToast(String(err), "danger");
                 } finally {
                   setSavingSpec(false);
                 }

@@ -1,8 +1,43 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { X } from "lucide-react";
 import type { StudioToast } from "../context/AppDataContext";
+
+// LIFO Escape stack so nested overlays (e.g. NewManagerBotModal over LaunchMissionModal) close only the topmost one
+const _overlayEscStack: Array<{ close: () => void }> = [];
+let _escListenerBound = false;
+
+function _handleGlobalOverlayEscape(e: KeyboardEvent) {
+  if (e.key !== "Escape" || _overlayEscStack.length === 0) return;
+  const top = _overlayEscStack[_overlayEscStack.length - 1];
+  e.preventDefault();
+  e.stopPropagation();
+  top.close();
+}
+
+function useOverlayEscape(open: boolean, onClose: () => void) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (!open) return;
+    const entry = { close: () => closeRef.current() };
+    _overlayEscStack.push(entry);
+    if (!_escListenerBound) {
+      window.addEventListener("keydown", _handleGlobalOverlayEscape, true);
+      _escListenerBound = true;
+    }
+    return () => {
+      const idx = _overlayEscStack.lastIndexOf(entry);
+      if (idx >= 0) _overlayEscStack.splice(idx, 1);
+      if (_overlayEscStack.length === 0 && _escListenerBound) {
+        window.removeEventListener("keydown", _handleGlobalOverlayEscape, true);
+        _escListenerBound = false;
+      }
+    };
+  }, [open]);
+}
 
 export const STUDIO_AVATAR_COLORS = [
   "#0D9488",
@@ -256,21 +291,11 @@ export function Modal({
   testId?: string;
   children: React.ReactNode;
 }) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, open]);
+  useOverlayEscape(open, onClose);
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
       data-testid={testId}
       onClick={(e) => {
@@ -306,7 +331,8 @@ export function Modal({
         )}
         <div className="flex-1 overflow-y-auto">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -328,21 +354,11 @@ export function Drawer({
   testId?: string;
   children: React.ReactNode;
 }) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, open]);
+  useOverlayEscape(open, onClose);
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
       data-testid={testId}
       onClick={(e) => {
@@ -372,7 +388,8 @@ export function Drawer({
         </div>
         <div className="flex-1 overflow-y-auto p-5">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

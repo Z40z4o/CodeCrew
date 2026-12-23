@@ -94,6 +94,7 @@ export function DiscussTab({ channel }: { channel: Channel }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const msgRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const attemptedJumpIdRef = useRef<number | null>(null);
 
   const agyModels = health?.agy_models || [];
   const codexModels = health?.codex_models || [];
@@ -122,20 +123,45 @@ export function DiscussTab({ channel }: { channel: Channel }) {
     setShowSearch(false);
   }, [channel.id]);
 
-  // Jump to highlighted message
+  // Jump to highlighted message (fetch around target at most once to avoid loops)
   useEffect(() => {
-    if (!nav.jumpToMsgId) return;
+    if (!nav.jumpToMsgId) {
+      attemptedJumpIdRef.current = null;
+      return;
+    }
     const targetId = nav.jumpToMsgId;
+    if (searchQ || pinnedOnly) {
+      setSearchQ("");
+      setPinnedOnly(false);
+    }
     const el = msgRefs.current[targetId];
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "center" });
       setHighlightId(targetId);
+      attemptedJumpIdRef.current = null;
       clearJumpToMsg();
       window.setTimeout(() => setHighlightId((cur) => (cur === targetId ? null : cur)), 2500);
-    } else {
-      loadAroundMessage(targetId).catch(() => {});
+      return;
     }
-  }, [clearJumpToMsg, loadAroundMessage, messages.length, nav.jumpToMsgId]);
+    if (attemptedJumpIdRef.current === targetId) return;
+    attemptedJumpIdRef.current = targetId;
+    let alive = true;
+    loadAroundMessage(targetId)
+      .then(() => {
+        if (!alive) return;
+        window.setTimeout(() => {
+          if (!msgRefs.current[targetId]) {
+            clearJumpToMsg();
+          }
+        }, 180);
+      })
+      .catch(() => {
+        if (alive) clearJumpToMsg();
+      });
+    return () => {
+      alive = false;
+    };
+  }, [clearJumpToMsg, loadAroundMessage, messages.length, nav.jumpToMsgId, pinnedOnly, searchQ]);
 
   // Auto-scroll on new messages when near bottom
   useEffect(() => {
@@ -191,7 +217,15 @@ export function DiscussTab({ channel }: { channel: Channel }) {
       } catch (err) {
         pushToast(String(err), "danger");
       }
+      return;
     }
+    pushToast(
+      tr(
+        "1v1 私聊仅支持 5MB 以内的图片；其他文件请前往对应项目空间上传。",
+        "Direct chat only supports images up to 5MB; upload other files inside a project space."
+      ),
+      "warn"
+    );
   };
 
   const submitMsg = async (interrupt = false) => {
@@ -375,11 +409,41 @@ export function DiscussTab({ channel }: { channel: Channel }) {
 
           {visibleMessages.map((m) => {
             if (m.sender_type === "system") {
-              const isFailure = Boolean(m.meta?.is_failure);
+              const isFailure = Boolean(m.meta?.is_error || m.meta?.is_failure);
               const rawErr = String(m.meta?.raw_error || "");
+              const failedAgentId = String(m.meta?.failed_agent_id || "");
+              const failedAgent = failedAgentId ? agentMap.get(failedAgentId) : undefined;
+              const fallbackEngine: EngineType | null = (() => {
+                if (!isFailure || !failedAgent) return null;
+                const cur = failedAgent.engine;
+                const hasAgy = Boolean(health?.agy_bin || health?.agy_sdk);
+                const hasCodex = Boolean(health?.codex_bin);
+                const hasClaude = Boolean(health?.claude_bin);
+                if (cur !== "antigravity" && hasAgy) return "antigravity";
+                if (cur !== "codex" && hasCodex) return "codex";
+                if (cur !== "claude_code" && hasClaude) return "claude_code";
+                return null;
+              })();
+              const fallbackLabel =
+                fallbackEngine === "antigravity"
+                  ? "AGY"
+                  : fallbackEngine === "codex"
+                  ? "Codex"
+                  : fallbackEngine === "claude_code"
+                  ? "Claude"
+                  : "";
               return (
-                <div key={m.id} className="flex justify-center">
+                <div
+                  key={m.id}
+                  ref={(el) => {
+                    msgRefs.current[m.id] = el;
+                  }}
+                  className={`flex justify-center rounded-xl transition ${
+                    highlightId === m.id ? "ring-2 ring-[var(--accent)] p-1" : ""
+                  }`}
+                >
                   <div
+                    data-testid={isFailure ? `error-msg-${m.id}` : undefined}
                     className={`max-w-xl px-3.5 py-2 rounded-xl border text-[12px] space-y-1.5 ${
                       isFailure
                         ? "bg-[var(--danger-soft)] border-[var(--danger-border)] text-[var(--danger)]"
@@ -393,11 +457,15 @@ export function DiscussTab({ channel }: { channel: Channel }) {
                           <Button
                             size="xs"
                             variant="secondary"
+                            data-testid={`retry-msg-${m.id}`}
                             disabled={retryingId === m.id}
                             onClick={async () => {
                               setRetryingId(m.id);
                               try {
                                 await api.retryFailedMessage(channel.id, m.id);
+                                pushToast(tr("已重新派发该成员重试", "Retrying failed agent..."), "info");
+                              } catch (err) {
+                                pushToast(String(err), "danger");
                               } finally {
                                 setRetryingId(null);
                               }
@@ -406,6 +474,32 @@ export function DiscussTab({ channel }: { channel: Channel }) {
                             <RotateCcw className="w-3 h-3" />
                             {tr("重试", "Retry")}
                           </Button>
+                          {fallbackEngine && (
+                            <Button
+                              size="xs"
+                              variant="accent"
+                              data-testid={`retry-fallback-msg-${m.id}`}
+                              disabled={retryingId === m.id}
+                              onClick={async () => {
+                                setRetryingId(m.id);
+                                try {
+                                  await api.retryFailedMessage(channel.id, m.id, {
+                                    override_engine: fallbackEngine,
+                                  });
+                                  pushToast(
+                                    tr(`已切至 ${fallbackLabel} 引擎重试`, `Retrying on ${fallbackLabel}...`),
+                                    "info"
+                                  );
+                                } catch (err) {
+                                  pushToast(String(err), "danger");
+                                } finally {
+                                  setRetryingId(null);
+                                }
+                              }}
+                            >
+                              {tr(`切 ${fallbackLabel} 重试`, `Switch to ${fallbackLabel}`)}
+                            </Button>
+                          )}
                           {rawErr && (
                             <button
                               type="button"
@@ -514,8 +608,12 @@ export function DiscussTab({ channel }: { channel: Channel }) {
                           type="button"
                           title={tr("写入项目方案 SPEC", "Append to SPEC")}
                           onClick={async () => {
-                            await api.appendSpec(channel.id, m.content, m.sender_name);
-                            pushToast(tr("已沉淀到 .hub/SPEC.md", "Appended to SPEC.md"), "success");
+                            try {
+                              await api.appendSpec(channel.id, m.content, m.sender_name);
+                              pushToast(tr("已沉淀到 .hub/SPEC.md", "Appended to SPEC.md"), "success");
+                            } catch (err) {
+                              pushToast(String(err), "danger");
+                            }
                           }}
                           className="p-1 text-[var(--ink-secondary)] hover:text-[var(--accent)]"
                         >
@@ -525,7 +623,13 @@ export function DiscussTab({ channel }: { channel: Channel }) {
                       <button
                         type="button"
                         title={m.is_pinned ? tr("取消置顶", "Unpin") : tr("置顶共识", "Pin")}
-                        onClick={() => api.togglePinMessage(channel.id, m.id)}
+                        onClick={async () => {
+                          try {
+                            await api.togglePinMessage(channel.id, m.id);
+                          } catch (err) {
+                            pushToast(String(err), "danger");
+                          }
+                        }}
                         className={`p-1 ${m.is_pinned ? "text-[var(--warn)]" : "text-[var(--ink-secondary)] hover:text-[var(--warn)]"}`}
                       >
                         <Pin className="w-3 h-3" />
@@ -534,8 +638,12 @@ export function DiscussTab({ channel }: { channel: Channel }) {
                         type="button"
                         title={tr("删除", "Delete")}
                         onClick={async () => {
-                          await api.deleteMessage(channel.id, m.id);
-                          await refreshAll();
+                          try {
+                            await api.deleteMessage(channel.id, m.id);
+                            await refreshAll();
+                          } catch (err) {
+                            pushToast(String(err), "danger");
+                          }
                         }}
                         className="p-1 text-[var(--ink-secondary)] hover:text-[var(--danger)]"
                       >

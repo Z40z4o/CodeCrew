@@ -52,7 +52,7 @@ export function ProjectToolsDrawer({
 
   const [editName, setEditName] = useState(channel.name);
   const [editDesc, setEditDesc] = useState(channel.description || "");
-  const [rounds, setRounds] = useState(channel.max_rounds || 4);
+  const [roundsInput, setRoundsInput] = useState(String(channel.max_rounds || 4));
   const [memberIds, setMemberIds] = useState<string[]>(channel.member_agent_ids || []);
   const [savingMeta, setSavingMeta] = useState(false);
   const [savingAgentId, setSavingAgentId] = useState<string | null>(null);
@@ -60,7 +60,7 @@ export function ProjectToolsDrawer({
   useEffect(() => {
     setEditName(channel.name);
     setEditDesc(channel.description || "");
-    setRounds(channel.max_rounds || 4);
+    setRoundsInput(String(channel.max_rounds || 4));
     setMemberIds(channel.member_agent_ids || []);
   }, [channel]);
 
@@ -79,6 +79,8 @@ export function ProjectToolsDrawer({
     try {
       await api.updateAgent(a.id, patch);
       await refreshAll();
+    } catch (err) {
+      pushToast(String(err), "danger");
     } finally {
       setSavingAgentId(null);
     }
@@ -118,8 +120,12 @@ export function ProjectToolsDrawer({
                   type="number"
                   min={1}
                   max={20}
-                  value={rounds}
-                  onChange={(e) => setRounds(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
+                  value={roundsInput}
+                  onChange={(e) => setRoundsInput(e.target.value)}
+                  onBlur={() => {
+                    const n = parseInt(roundsInput, 10);
+                    setRoundsInput(String(Number.isNaN(n) ? 4 : Math.max(1, Math.min(20, n))));
+                  }}
                   className="w-16 h-8 px-2 rounded-lg bg-[var(--bg-inset)] border border-[var(--border)] font-mono text-center"
                 />
               </label>
@@ -128,16 +134,21 @@ export function ProjectToolsDrawer({
                 variant="primary"
                 disabled={savingMeta || !editName.trim()}
                 onClick={async () => {
+                  const n = parseInt(roundsInput, 10);
+                  const safeRounds = Number.isNaN(n) ? 4 : Math.max(1, Math.min(20, n));
+                  setRoundsInput(String(safeRounds));
                   setSavingMeta(true);
                   try {
                     await api.updateChannel(channel.id, {
                       name: editName.trim(),
                       description: editDesc.trim(),
-                      max_rounds: rounds,
+                      max_rounds: safeRounds,
                       member_agent_ids: memberIds,
                     });
                     await refreshAll();
                     pushToast(tr("项目设置已保存", "Project updated"), "success");
+                  } catch (err) {
+                    pushToast(String(err), "danger");
                   } finally {
                     setSavingMeta(false);
                   }
@@ -282,9 +293,13 @@ export function ProjectToolsDrawer({
                 size="xs"
                 variant="danger"
                 onClick={async () => {
-                  await api.resetSessions(channel.id);
-                  await refreshAll();
-                  pushToast(tr("已重置本频道所有长会话", "Reset all sessions"), "info");
+                  try {
+                    await api.resetSessions(channel.id);
+                    await refreshAll();
+                    pushToast(tr("已重置本频道所有长会话", "Reset all sessions"), "info");
+                  } catch (err) {
+                    pushToast(String(err), "danger");
+                  }
                 }}
               >
                 {tr("全部重置", "Reset All")}
@@ -312,8 +327,12 @@ export function ProjectToolsDrawer({
                     size="xs"
                     variant="secondary"
                     onClick={async () => {
-                      await api.resetSessions(channel.id, s.agent_id);
-                      await refreshAll();
+                      try {
+                        await api.resetSessions(channel.id, s.agent_id);
+                        await refreshAll();
+                      } catch (err) {
+                        pushToast(String(err), "danger");
+                      }
                     }}
                   >
                     {tr("重置", "Reset")}
@@ -344,9 +363,13 @@ export function ProjectToolsDrawer({
               variant="secondary"
               onClick={async () => {
                 if (!window.confirm(tr(`清空「${channel.name}」全部消息记录吗？`, `Clear all messages in "${channel.name}"?`))) return;
-                await api.clearMessages(channel.id);
-                await refreshAll();
-                pushToast(tr("聊天记录已清空", "Messages cleared"), "info");
+                try {
+                  await api.clearMessages(channel.id);
+                  await refreshAll();
+                  pushToast(tr("聊天记录已清空", "Messages cleared"), "info");
+                } catch (err) {
+                  pushToast(String(err), "danger");
+                }
               }}
             >
               <Eraser className="w-3.5 h-3.5" />

@@ -129,7 +129,7 @@ export function CommandPalette() {
       {
         id: "act-theme",
         group: tr("偏好切换", "Preferences"),
-        title: isDark ? tr("切换晨光工作室主题（浅色）", "Switch to Sunlit Light Theme") : tr("切换深夜书房主题（深色）", "Switch to Midnight Dark Theme"),
+        title: isDark ? tr("切换瓷白精工主题（浅色）", "Switch to Porcelain Light Theme") : tr("切换曜石深空主题（深色）", "Switch to Obsidian Dark Theme"),
         icon: isDark ? <Sun className="w-4 h-4 text-[var(--warn)]" /> : <Moon className="w-4 h-4" />,
         run: closeAnd(toggleTheme),
       },

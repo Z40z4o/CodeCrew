@@ -103,10 +103,10 @@ export function ControlCenter() {
 function CostsTab() {
   const { tr } = useI18n();
   const { usage, agentMap, managerMap, channelMap, refreshGlobals, pushToast } = useAppData();
-  const [budgetInput, setBudgetInput] = useState(usage?.daily_token_budget ?? 200000);
+  const [budgetInput, setBudgetInput] = useState(String(usage?.daily_token_budget ?? 200000));
 
   useEffect(() => {
-    if (usage?.daily_token_budget) setBudgetInput(usage.daily_token_budget);
+    if (usage?.daily_token_budget) setBudgetInput(String(usage.daily_token_budget));
   }, [usage?.daily_token_budget]);
 
   const totalIn = usage?.totals.est_input_tokens ?? 0;
@@ -136,18 +136,31 @@ function CostsTab() {
           <div className="flex items-center gap-2">
             <input
               type="number"
-              min={10000}
+              min={1000}
+              max={50000000}
+              step={1}
               value={budgetInput}
-              onChange={(e) => setBudgetInput(Number(e.target.value) || 200000)}
+              onChange={(e) => setBudgetInput(e.target.value)}
+              onBlur={() => {
+                const n = parseInt(budgetInput, 10);
+                setBudgetInput(String(Number.isNaN(n) ? 200000 : Math.max(1000, Math.min(50000000, n))));
+              }}
               className={`${studioInputCls} !w-32 !h-8 font-mono`}
             />
             <Button
               variant="primary"
               size="sm"
               onClick={async () => {
-                await api.updateBudget(budgetInput);
-                await refreshGlobals();
-                pushToast(tr("每日预算已更新", "Daily budget updated"), "success");
+                const n = parseInt(budgetInput, 10);
+                const safeBudget = Number.isNaN(n) ? 200000 : Math.max(1000, Math.min(50000000, n));
+                setBudgetInput(String(safeBudget));
+                try {
+                  await api.updateBudget(safeBudget);
+                  await refreshGlobals();
+                  pushToast(tr("每日预算已更新", "Daily budget updated"), "success");
+                } catch (err) {
+                  pushToast(String(err), "danger");
+                }
               }}
             >
               {tr("保存预算", "Save")}
@@ -156,9 +169,13 @@ function CostsTab() {
               variant="ghost"
               size="sm"
               onClick={async () => {
-                const res = await api.clearUsage();
-                await refreshGlobals();
-                pushToast(tr(`已清空 ${res.deleted} 条记录`, `Cleared ${res.deleted} records`), "info");
+                try {
+                  const res = await api.clearUsage();
+                  await refreshGlobals();
+                  pushToast(tr(`已清空 ${res.deleted} 条记录`, `Cleared ${res.deleted} records`), "info");
+                } catch (err) {
+                  pushToast(String(err), "danger");
+                }
               }}
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -336,6 +353,8 @@ function EnginesTab() {
                 await api.refreshModels();
                 await refreshGlobals();
                 pushToast(tr("本地模型缓存已刷新", "Model list refreshed"), "success");
+              } catch (err) {
+                pushToast(String(err), "danger");
               } finally {
                 setRefreshing(false);
               }
@@ -385,9 +404,13 @@ function EnginesTab() {
             variant="primary"
             size="sm"
             onClick={async () => {
-              await api.updateOrchestratorConfig(orch);
-              await refreshGlobals();
-              pushToast(tr("调度策略已保存", "Routing config saved"), "success");
+              try {
+                await api.updateOrchestratorConfig(orch);
+                await refreshGlobals();
+                pushToast(tr("调度策略已保存", "Routing config saved"), "success");
+              } catch (err) {
+                pushToast(String(err), "danger");
+              }
             }}
           >
             <Save className="w-3.5 h-3.5" />
@@ -465,6 +488,12 @@ function IntegrationsTab() {
     api.getMcpInfo().then(setMcpInfo).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (!groupChannels.some((c) => c.id === channelId)) {
+      setChannelId(groupChannels[0]?.id || "");
+    }
+  }, [channelId, groupChannels]);
+
   return (
     <div className="space-y-4">
       <Card className="p-5 space-y-3.5">
@@ -508,6 +537,8 @@ function IntegrationsTab() {
                   const res = await api.registerMcpClis();
                   setMcpReg(res);
                   pushToast(tr("已完成本机 CLI MCP 注册", "Registered MCP with local CLIs"), "success");
+                } catch (err) {
+                  pushToast(String(err), "danger");
                 } finally {
                   setRegBusy(false);
                 }
@@ -551,16 +582,20 @@ function IntegrationsTab() {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            await api.createIntegration({
-              provider,
-              name: name.trim() || tr("外部群通知", "IM Webhook"),
-              webhook_url: webhookUrl.trim(),
-              default_channel_id: channelId || groupChannels[0]?.id || "",
-            });
-            setName("");
-            setWebhookUrl("");
-            await refreshGlobals();
-            pushToast(tr("已添加 Webhook 通知", "Webhook added"), "success");
+            try {
+              await api.createIntegration({
+                provider,
+                name: name.trim() || tr("外部群通知", "IM Webhook"),
+                webhook_url: webhookUrl.trim(),
+                default_channel_id: channelId || groupChannels[0]?.id || "",
+              });
+              setName("");
+              setWebhookUrl("");
+              await refreshGlobals();
+              pushToast(tr("已添加 Webhook 通知", "Webhook added"), "success");
+            } catch (err) {
+              pushToast(String(err), "danger");
+            }
           }}
           className="grid grid-cols-1 md:grid-cols-12 gap-2"
         >
@@ -619,11 +654,15 @@ function IntegrationsTab() {
                   size="xs"
                   variant="secondary"
                   onClick={async () => {
-                    const res = await api.testIntegration(item.id);
-                    pushToast(
-                      tr(`测试推送：${res.ok ? "成功" : "失败"} (${res.detail})`, `Test: ${res.ok ? "OK" : "Failed"} (${res.detail})`),
-                      res.ok ? "success" : "danger"
-                    );
+                    try {
+                      const res = await api.testIntegration(item.id);
+                      pushToast(
+                        tr(`测试推送：${res.ok ? "成功" : "失败"} (${res.detail})`, `Test: ${res.ok ? "OK" : "Failed"} (${res.detail})`),
+                        res.ok ? "success" : "danger"
+                      );
+                    } catch (err) {
+                      pushToast(String(err), "danger");
+                    }
                   }}
                 >
                   <Send className="w-3 h-3" />
@@ -633,8 +672,12 @@ function IntegrationsTab() {
                   size="xs"
                   variant="ghost"
                   onClick={async () => {
-                    await api.deleteIntegration(item.id);
-                    await refreshGlobals();
+                    try {
+                      await api.deleteIntegration(item.id);
+                      await refreshGlobals();
+                    } catch (err) {
+                      pushToast(String(err), "danger");
+                    }
                   }}
                 >
                   <Trash2 className="w-3.5 h-3.5" />

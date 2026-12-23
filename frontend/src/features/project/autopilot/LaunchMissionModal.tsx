@@ -99,6 +99,9 @@ export function LaunchMissionModal() {
     if (bot.subordinate_agent_ids.length > 0) {
       setMemberIds(bot.subordinate_agent_ids);
       memberTouchedRef.current = true;
+    } else {
+      setMemberIds(agents.map((a) => a.id));
+      memberTouchedRef.current = false;
     }
     if (overrideChannel && bot.default_channel_id && activeChannels.some((c) => c.id === bot.default_channel_id)) {
       setChannelId(bot.default_channel_id);
@@ -178,7 +181,15 @@ export function LaunchMissionModal() {
         setFreeformGoal(compileGuidedGoal(src, isEn));
         if (!opts.managerBotId && !initMgr) {
           setAutonomy(tpl.recommended.autonomy_level);
+          setEffortPolicy(tpl.recommended.effort_policy);
           setEffortCeiling(tpl.recommended.effort_ceiling);
+          setManualEffort(tpl.recommended.manual_effort);
+          setMaxRejectInput(String(tpl.recommended.max_reject_per_task));
+          setAutoHandoff(tpl.recommended.auto_handoff);
+          setTokenBudgetInput(String(tpl.recommended.token_budget));
+        }
+        if (tpl.recommended.prefer_new_channel && !opts.channelId) {
+          setCreateNewChannel(true);
         }
         return;
       }

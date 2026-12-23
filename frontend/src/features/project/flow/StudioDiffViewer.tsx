@@ -195,16 +195,47 @@ export function StudioDiffViewer({
                     <button
                       type="button"
                       disabled={disabled}
+                      data-testid={`diff-file-comment-btn-${file.path}`}
                       onClick={() =>
                         setOpenComposer({ file: file.path, line: 0, side: "file", snippet: file.path })
                       }
                       title={tr("对该文件写批注", "Comment on file")}
-                      className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--ink-muted)] hover:text-[var(--accent)]"
+                      className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--ink-muted)] hover:text-[var(--accent)] disabled:opacity-40"
                     >
                       <MessageSquarePlus className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
+
+                {openComposer && openComposer.file === file.path && openComposer.side === "file" && (
+                  <div
+                    data-testid={`diff-file-composer-${file.path}`}
+                    className="p-2.5 bg-[var(--bg-inset)] border-b border-[var(--accent-border)] flex items-center gap-2 font-sans"
+                  >
+                    <input
+                      autoFocus
+                      value={commentText}
+                      onChange={(e) => setCommentText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          addDraft();
+                        } else if (e.key === "Escape") {
+                          setOpenComposer(null);
+                        }
+                      }}
+                      placeholder={tr(`针对整个文件 ${file.path} 写批注...`, `Comment on file ${file.path}...`)}
+                      className={`${studioInputCls} !h-8 text-[12px]`}
+                    />
+                    <Button size="xs" variant="primary" onClick={addDraft} disabled={!commentText.trim()}>
+                      <Send className="w-3 h-3" />
+                      {tr("添加", "Add")}
+                    </Button>
+                    <Button size="xs" variant="ghost" onClick={() => setOpenComposer(null)}>
+                      {tr("取消", "Cancel")}
+                    </Button>
+                  </div>
+                )}
 
                 {!isCollapsed && (
                   <div className="overflow-x-auto font-mono text-[11.5px] leading-[1.55]">

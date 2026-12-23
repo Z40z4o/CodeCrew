@@ -45,7 +45,7 @@ export function NewProjectModal() {
   const [githubUrl, setGithubUrl] = useState("");
   const [driveSyncPath, setDriveSyncPath] = useState("");
   const [sandboxMode, setSandboxMode] = useState<SandboxModeType>("local_worktree");
-  const [maxRounds, setMaxRounds] = useState(4);
+  const [maxRoundsInput, setMaxRoundsInput] = useState("4");
   const [memberIds, setMemberIds] = useState<string[]>([]);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -59,7 +59,7 @@ export function NewProjectModal() {
       setGithubUrl("");
       setDriveSyncPath("");
       setSandboxMode("local_worktree");
-      setMaxRounds(4);
+      setMaxRoundsInput("4");
       setMemberIds(agents.map((a) => a.id));
       setShowAdvanced(isPro);
       setErr(null);
@@ -69,13 +69,15 @@ export function NewProjectModal() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || submitting) return;
+    const parsedRounds = parseInt(maxRoundsInput, 10);
+    const safeRounds = Number.isNaN(parsedRounds) ? 4 : Math.max(1, Math.min(20, parsedRounds));
     setSubmitting(true);
     setErr(null);
     try {
       const ch = await api.createChannel({
         name: name.trim(),
         description: description.trim(),
-        max_rounds: maxRounds,
+        max_rounds: safeRounds,
         window_size: 10,
         workspace_path: workspacePath.trim(),
         github_url: githubUrl.trim(),
@@ -250,8 +252,12 @@ export function NewProjectModal() {
                 type="number"
                 min={1}
                 max={20}
-                value={maxRounds}
-                onChange={(e) => setMaxRounds(Math.max(1, Math.min(20, Number(e.target.value) || 4)))}
+                value={maxRoundsInput}
+                onChange={(e) => setMaxRoundsInput(e.target.value)}
+                onBlur={() => {
+                  const n = parseInt(maxRoundsInput, 10);
+                  setMaxRoundsInput(String(Number.isNaN(n) ? 4 : Math.max(1, Math.min(20, n))));
+                }}
                 className={`${studioInputCls} font-mono`}
               />
             </label>

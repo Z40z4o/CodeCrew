@@ -89,11 +89,18 @@ export function HomeLaunchpad() {
   const [resolvingId, setResolvingId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!heroProjectId && activeProjects.length > 0) setHeroProjectId(activeProjects[0].id);
-  }, [activeProjects, heroProjectId]);
+    const validProj = activeProjects.some((c) => c.id === heroProjectId);
+    if (heroMode === "discuss") {
+      if (!validProj) setHeroProjectId(activeProjects[0]?.id || "");
+    } else if (heroProjectId !== "__new__" && !validProj) {
+      setHeroProjectId(activeProjects[0]?.id || "__new__");
+    }
+  }, [activeProjects, heroMode, heroProjectId]);
 
   useEffect(() => {
-    if (!heroManagerId && managerBots.length > 0) setHeroManagerId(managerBots[0].id);
+    if (!managerBots.some((b) => b.id === heroManagerId)) {
+      setHeroManagerId(managerBots[0]?.id || "");
+    }
   }, [heroManagerId, managerBots]);
 
   const missionsWithPending = useMemo(
@@ -143,7 +150,10 @@ export function HomeLaunchpad() {
     if (!text || launching) return;
 
     if (heroMode === "discuss") {
-      const targetId = heroProjectId || activeProjects[0]?.id;
+      const targetId =
+        heroProjectId && heroProjectId !== "__new__" && activeProjects.some((c) => c.id === heroProjectId)
+          ? heroProjectId
+          : activeProjects[0]?.id;
       if (!targetId) {
         setNewGroupOpen(true);
         return;

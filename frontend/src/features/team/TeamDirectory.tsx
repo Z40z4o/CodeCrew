@@ -263,7 +263,7 @@ function ManagerStagePromptsEditor({
               <button
                 type="button"
                 data-testid={`${testIdPrefix}-reset-${activeStage.id}`}
-                disabled={!activeStage.isCustom && Boolean(activeStage.value.trim())}
+                disabled={!defaults || (!activeStage.isCustom && Boolean(activeStage.value.trim()))}
                 onClick={() => activeStage.setValue(activeStage.def)}
                 className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 disabled:cursor-not-allowed transition"
               >
@@ -427,12 +427,13 @@ function ManagerBotsSection() {
     [editingId, managerBots]
   );
 
-  // If navigated directly with a specific selectedManagerId from Command Palette, open its drawer
+  // If navigated directly with a specific selectedManagerId (from Ctrl+K, Home, or Autopilot), open its drawer
   useEffect(() => {
-    if (nav.selectedManagerId && managerBots.some((b) => b.id === nav.selectedManagerId) && editingId === null) {
-      // Keep grid clean by default; user clicks Configure to open drawer
+    if (nav.selectedManagerId && managerBots.some((b) => b.id === nav.selectedManagerId)) {
+      setEditingId(nav.selectedManagerId);
+      setSelectedManagerId("");
     }
-  }, [editingId, managerBots, nav.selectedManagerId]);
+  }, [managerBots, nav.selectedManagerId, setSelectedManagerId]);
 
   if (managerBots.length === 0) {
     return (
@@ -740,7 +741,9 @@ function ManagerBotEditDrawer({
         engine,
         model: model.trim(),
         reasoning_effort: (engine === "antigravity" && extractEmbeddedEffort(model)) || effort,
-        persona_prompt: personaPrompt.trim(),
+        persona_prompt: !bot.persona_prompt?.trim()
+          ? normalizePromptOverride(personaPrompt, promptDefaults?.persona_prompt || "")
+          : personaPrompt.trim(),
         plan_prompt_override: normalizePromptOverride(planPromptDraft, promptDefaults?.plan_prompt || ""),
         review_prompt_override: normalizePromptOverride(reviewPromptDraft, promptDefaults?.review_prompt || ""),
         pivot_prompt_override: normalizePromptOverride(pivotPromptDraft, promptDefaults?.pivot_prompt || ""),
@@ -1126,8 +1129,12 @@ function ManagerBotEditDrawer({
               size="sm"
               onClick={async () => {
                 if (!window.confirm(tr(`确定删除大管家「${bot.name}」吗？`, `Delete "${bot.name}"?`))) return;
-                await api.deleteManagerBot(bot.id);
-                await onDeleted();
+                try {
+                  await api.deleteManagerBot(bot.id);
+                  await onDeleted();
+                } catch (err2) {
+                  setErr(String(err2));
+                }
               }}
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -1613,7 +1620,7 @@ function SpecialistsSection() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "ai-company-team-preset.json";
+      a.download = "codecrew-team-preset.json";
       a.click();
       URL.revokeObjectURL(url);
       pushToast(tr("已导出团队角色预设 JSON", "Exported team preset JSON"), "success");
@@ -1657,6 +1664,8 @@ function SpecialistsSection() {
       await refreshGlobals();
       setEditing(null);
       pushToast(tr("成员配置已保存", "Specialist saved"), "success");
+    } catch (err) {
+      pushToast(String(err), "danger");
     } finally {
       setSaving(false);
     }
@@ -1948,15 +1957,19 @@ function MemorySection() {
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newContent.trim()) return;
-    await api.createMemory({
-      category: newCat,
-      content: newContent.trim(),
-      agent_id: newAgentId,
-      pinned: newPinned,
-    });
-    setNewContent("");
-    await refreshGlobals();
-    pushToast(tr("已写入长期记忆", "Memory saved"), "success");
+    try {
+      await api.createMemory({
+        category: newCat,
+        content: newContent.trim(),
+        agent_id: newAgentId,
+        pinned: newPinned,
+      });
+      setNewContent("");
+      await refreshGlobals();
+      pushToast(tr("已写入长期记忆", "Memory saved"), "success");
+    } catch (err) {
+      pushToast(String(err), "danger");
+    }
   };
 
   return (
@@ -2035,6 +2048,8 @@ function MemorySection() {
                       tr(`已从聊天中提炼 ${res.extracted_count} 条记忆`, `Extracted ${res.extracted_count} memories`),
                       "success"
                     );
+                  } catch (err) {
+                    pushToast(String(err), "danger");
                   } finally {
                     setExtracting(false);
                   }
@@ -2096,8 +2111,12 @@ function MemorySection() {
                   type="button"
                   title={m.pinned ? tr("取消置顶", "Unpin") : tr("置顶", "Pin")}
                   onClick={async () => {
-                    await api.updateMemory(m.id, { pinned: !m.pinned });
-                    await refreshGlobals();
+                    try {
+                      await api.updateMemory(m.id, { pinned: !m.pinned });
+                      await refreshGlobals();
+                    } catch (err) {
+                      pushToast(String(err), "danger");
+                    }
                   }}
                   className={`p-1 rounded-lg hover:bg-[var(--bg-hover)] ${
                     m.pinned ? "text-[var(--warn)]" : "text-[var(--ink-muted)]"
@@ -2109,8 +2128,12 @@ function MemorySection() {
                   type="button"
                   title={tr("删除", "Delete")}
                   onClick={async () => {
-                    await api.deleteMemory(m.id);
-                    await refreshGlobals();
+                    try {
+                      await api.deleteMemory(m.id);
+                      await refreshGlobals();
+                    } catch (err) {
+                      pushToast(String(err), "danger");
+                    }
                   }}
                   className="p-1 rounded-lg hover:bg-[var(--danger-soft)] text-[var(--ink-muted)] hover:text-[var(--danger)]"
                 >

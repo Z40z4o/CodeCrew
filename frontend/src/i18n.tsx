@@ -57,7 +57,8 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     document.documentElement.lang = locale === "en" ? "en" : "zh-CN";
-    document.title = locale === "en" ? "AI Company Hub" : "AI 虚拟公司 · AI Company Hub";
+    document.title =
+      locale === "en" ? "CodeCrew · Multi-Agent Coding Studio" : "CodeCrew · AI 研发团队工作台";
   }, [locale]);
 
   const tr = useCallback(

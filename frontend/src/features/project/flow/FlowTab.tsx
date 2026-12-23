@@ -113,29 +113,46 @@ export function FlowTab({ channel }: { channel: Channel }) {
     );
   }, [selectedTask, tasks]);
 
+  const openCreateModal = () => {
+    setNewAssignee(coders[0]?.id || agents[0]?.id || "");
+    setShowCreate(true);
+  };
+
+  const openRaceModal = () => {
+    setRaceA(coders[0]?.id || agents[0]?.id || "");
+    setRaceB(coders[1]?.id || coders[0]?.id || agents[0]?.id || "");
+    setShowRace(true);
+  };
+
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
-    const created = await api.createTask({
-      channel_id: channel.id,
-      title: newTitle.trim(),
-      description: newDesc.trim() || newTitle.trim(),
-      assigned_to_agent_id: newAssignee || coders[0]?.id || agents[0]?.id || "coder",
-      depends_on: newDeps,
-      auto_run: newAutoRun,
-    });
-    setShowCreate(false);
-    setNewTitle("");
-    setNewDesc("");
-    setNewDeps([]);
-    setSelectedTaskId(created.id);
-    await refreshAll();
-    pushToast(tr(`任务「${created.title}」已创建`, `Task "${created.title}" created`), "success");
+    try {
+      const created = await api.createTask({
+        channel_id: channel.id,
+        title: newTitle.trim(),
+        description: newDesc.trim() || newTitle.trim(),
+        assigned_to_agent_id: newAssignee || coders[0]?.id || agents[0]?.id || "coder",
+        depends_on: newDeps,
+        auto_run: newAutoRun,
+      });
+      setShowCreate(false);
+      setNewTitle("");
+      setNewDesc("");
+      setNewDeps([]);
+      setSelectedTaskId(created.id);
+      await refreshAll();
+      pushToast(tr(`任务「${created.title}」已创建`, `Task "${created.title}" created`), "success");
+    } catch (err) {
+      pushToast(String(err), "danger");
+    }
   };
 
   const handleLaunchRace = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!raceTitle.trim() || !raceA || !raceB || raceLaunching) return;
+    const targetA = raceA || coders[0]?.id || agents[0]?.id || "";
+    const targetB = raceB || coders[1]?.id || targetA;
+    if (!raceTitle.trim() || !targetA || !targetB || raceLaunching) return;
     setRaceLaunching(true);
     try {
       const [tA, tB] = await Promise.all([
@@ -143,14 +160,14 @@ export function FlowTab({ channel }: { channel: Channel }) {
           channel_id: channel.id,
           title: `[赛马 A] ${raceTitle.trim()}`,
           description: raceDesc.trim() || raceTitle.trim(),
-          assigned_to_agent_id: raceA,
+          assigned_to_agent_id: targetA,
           auto_run: true,
         }),
         api.createTask({
           channel_id: channel.id,
           title: `[赛马 B] ${raceTitle.trim()}`,
           description: raceDesc.trim() || raceTitle.trim(),
-          assigned_to_agent_id: raceB,
+          assigned_to_agent_id: targetB,
           auto_run: true,
         }),
       ]);
@@ -163,6 +180,8 @@ export function FlowTab({ channel }: { channel: Channel }) {
         tr(`双引擎赛马已开跑：${tA.id} vs ${tB.id}`, `Race Mode started: ${tA.id} vs ${tB.id}`),
         "success"
       );
+    } catch (err) {
+      pushToast(String(err), "danger");
     } finally {
       setRaceLaunching(false);
     }
@@ -205,12 +224,16 @@ export function FlowTab({ channel }: { channel: Channel }) {
               size="xs"
               variant="secondary"
               onClick={async () => {
-                const res = await api.runReadyDag(channel.id);
-                await refreshAll();
-                pushToast(
-                  tr(`已并行启动 ${res.started_task_ids.length} 项就绪任务`, `Started ${res.started_task_ids.length} ready task(s)`),
-                  "success"
-                );
+                try {
+                  const res = await api.runReadyDag(channel.id);
+                  await refreshAll();
+                  pushToast(
+                    tr(`已并行启动 ${res.started_task_ids.length} 项就绪任务`, `Started ${res.started_task_ids.length} ready task(s)`),
+                    "success"
+                  );
+                } catch (e) {
+                  pushToast(String(e), "danger");
+                }
               }}
             >
               <Play className="w-3 h-3" />
@@ -221,11 +244,7 @@ export function FlowTab({ channel }: { channel: Channel }) {
             size="xs"
             variant="soft"
             data-testid="open-race-mode-btn"
-            onClick={() => {
-              setRaceA(coders[0]?.id || agents[0]?.id || "");
-              setRaceB(coders[1]?.id || coders[0]?.id || agents[0]?.id || "");
-              setShowRace(true);
-            }}
+            onClick={openRaceModal}
           >
             <Flag className="w-3 h-3" />
             {tr("双引擎赛马", "Race Mode")}
@@ -234,10 +253,7 @@ export function FlowTab({ channel }: { channel: Channel }) {
             size="xs"
             variant="primary"
             data-testid="open-create-task-btn"
-            onClick={() => {
-              setNewAssignee(coders[0]?.id || agents[0]?.id || "");
-              setShowCreate(true);
-            }}
+            onClick={openCreateModal}
           >
             <Plus className="w-3.5 h-3.5" />
             {tr("新建任务", "New Task")}
@@ -267,11 +283,11 @@ export function FlowTab({ channel }: { channel: Channel }) {
               )}
               action={
                 <div className="flex gap-2">
-                  <Button variant="primary" onClick={() => setShowCreate(true)}>
+                  <Button variant="primary" onClick={openCreateModal}>
                     <Plus className="w-4 h-4" />
                     {tr("新建任务", "New Task")}
                   </Button>
-                  <Button variant="soft" onClick={() => setShowRace(true)}>
+                  <Button variant="soft" onClick={openRaceModal}>
                     <Flag className="w-4 h-4" />
                     {tr("双引擎赛马", "Race Mode")}
                   </Button>
@@ -353,8 +369,12 @@ export function FlowTab({ channel }: { channel: Channel }) {
                           size="xs"
                           variant="danger"
                           onClick={async () => {
-                            await api.stopTask(selectedTask.id);
-                            await refreshAll();
+                            try {
+                              await api.stopTask(selectedTask.id);
+                              await refreshAll();
+                            } catch (e) {
+                              pushToast(String(e), "danger");
+                            }
                           }}
                         >
                           <Square className="w-3 h-3 fill-current" />
@@ -371,6 +391,8 @@ export function FlowTab({ channel }: { channel: Channel }) {
                               await api.runTask(selectedTask.id);
                               await refreshAll();
                               pushToast(tr("已派发执行", "Task started"), "info");
+                            } catch (e) {
+                              pushToast(String(e), "danger");
                             } finally {
                               setBusyTask(false);
                             }
@@ -405,8 +427,12 @@ export function FlowTab({ channel }: { channel: Channel }) {
                           size="xs"
                           variant="secondary"
                           onClick={async () => {
-                            const res = await api.mergePreflight(selectedTask.id);
-                            setPreflight(res);
+                            try {
+                              const res = await api.mergePreflight(selectedTask.id);
+                              setPreflight(res);
+                            } catch (e) {
+                              pushToast(String(e), "danger");
+                            }
                           }}
                         >
                           <GitMerge className="w-3 h-3" />
@@ -423,8 +449,12 @@ export function FlowTab({ channel }: { channel: Channel }) {
                             agents.find((a) => a.id !== selectedTask.assigned_to_agent_id) ||
                             agents[0];
                           if (!reviewer) return;
-                          await api.crossReviewTask(selectedTask.id, reviewer.id);
-                          pushToast(tr(`已请 ${reviewer.name} 交叉审查并输出到协作室`, `Sent to ${reviewer.name} for review`), "success");
+                          try {
+                            await api.crossReviewTask(selectedTask.id, reviewer.id);
+                            pushToast(tr(`已请 ${reviewer.name} 交叉审查并输出到协作室`, `Sent to ${reviewer.name} for review`), "success");
+                          } catch (e) {
+                            pushToast(String(e), "danger");
+                          }
                         }}
                       >
                         <Eye className="w-3.5 h-3.5" />
@@ -434,8 +464,12 @@ export function FlowTab({ channel }: { channel: Channel }) {
                         variant="ghost"
                         title={tr("归档交付报告到 Drive", "Archive to Drive")}
                         onClick={async () => {
-                          const res = await api.archiveTaskToDrive(selectedTask.id);
-                          pushToast(tr(`已归档至 ${res.saved_path}`, `Archived to ${res.saved_path}`), "success");
+                          try {
+                            const res = await api.archiveTaskToDrive(selectedTask.id);
+                            pushToast(tr(`已归档至 ${res.saved_path}`, `Archived to ${res.saved_path}`), "success");
+                          } catch (e) {
+                            pushToast(String(e), "danger");
+                          }
                         }}
                       >
                         <Archive className="w-3.5 h-3.5" />
@@ -555,16 +589,22 @@ export function FlowTab({ channel }: { channel: Channel }) {
                       </span>
                     </div>
                     <StudioDiffViewer
+                      key={selectedTask.id}
                       rawDiff={selectedTask.git_diff}
                       existingComments={selectedTask.review_comments}
                       disabled={selectedTask.status === "running"}
                       onSubmitReject={async (comments, summary, autoRerun) => {
-                        await api.reviewTask(selectedTask.id, "reject", summary || tr("请按行级批注修复", "Fix inline comments"), {
-                          comments,
-                          auto_rerun: autoRerun,
-                        });
-                        await refreshAll();
-                        pushToast(tr("已提交行级批注并打回续修", "Submitted line comments & rejected"), "success");
+                        try {
+                          await api.reviewTask(selectedTask.id, "reject", summary || tr("请按行级批注修复", "Fix inline comments"), {
+                            comments,
+                            auto_rerun: autoRerun,
+                          });
+                          await refreshAll();
+                          pushToast(tr("已提交行级批注并打回续修", "Submitted line comments & rejected"), "success");
+                        } catch (e) {
+                          pushToast(String(e), "danger");
+                          throw e;
+                        }
                       }}
                     />
                   </div>

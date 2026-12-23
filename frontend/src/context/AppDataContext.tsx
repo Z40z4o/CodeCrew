@@ -256,9 +256,14 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const activeChannelIdRef = useRef("");
   activeChannelIdRef.current = activeChannelId;
+  const isViewingChannelChatRef = useRef(false);
+  isViewingChannelChatRef.current =
+    (nav.section === "dm" && Boolean(nav.dmAgentId)) ||
+    (nav.section === "project" && nav.projectTab === "discuss");
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
   const pendingJumpRef = useRef<{ cid: string; msgId: number } | null>(null);
+  const refreshGlobalsRef = useRef<() => Promise<void>>(async () => {});
 
   const refreshGlobals = useCallback(async () => {
     api.getHealth().then(setHealth).catch(() => {});
@@ -289,32 +294,37 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       const nextMgrId =
         prev.selectedManagerId && mgrs.some((m) => m.id === prev.selectedManagerId)
           ? prev.selectedManagerId
-          : mgrs[0]?.id || "";
+          : "";
       if (nextProjId === prev.projectId && nextMgrId === prev.selectedManagerId) return prev;
       return { ...prev, projectId: nextProjId, selectedManagerId: nextMgrId };
     });
   }, []);
+  refreshGlobalsRef.current = refreshGlobals;
 
   const loadChannelData = useCallback(async (cid: string, aroundId?: number) => {
     if (!cid) return;
-    const [latestMsgs, aroundMsgs, tks, sess] = await Promise.all([
-      api.listMessages(cid, { limit: 100 }),
-      aroundId ? api.listMessages(cid, { limit: 160, aroundId }) : Promise.resolve<Message[]>([]),
-      api.listTasks(cid),
-      api.listSessions(cid),
-    ]);
-    if (activeChannelIdRef.current !== cid) return;
-    let merged = latestMsgs;
-    if (aroundMsgs.length > 0) {
-      const map = new Map<number, Message>();
-      for (const m of aroundMsgs) map.set(m.id, m);
-      for (const m of latestMsgs) map.set(m.id, m);
-      merged = Array.from(map.values()).sort((a, b) => a.id - b.id);
+    try {
+      const [latestMsgs, aroundMsgs, tks, sess] = await Promise.all([
+        api.listMessages(cid, { limit: 100 }),
+        aroundId ? api.listMessages(cid, { limit: 160, aroundId }) : Promise.resolve<Message[]>([]),
+        api.listTasks(cid),
+        api.listSessions(cid),
+      ]);
+      if (activeChannelIdRef.current !== cid) return;
+      let merged = latestMsgs;
+      if (aroundMsgs.length > 0) {
+        const map = new Map<number, Message>();
+        for (const m of aroundMsgs) map.set(m.id, m);
+        for (const m of latestMsgs) map.set(m.id, m);
+        merged = Array.from(map.values()).sort((a, b) => a.id - b.id);
+      }
+      setMessages(merged);
+      setHasMoreMessages(latestMsgs.length >= 100);
+      setTasks(tks);
+      setSessions(sess);
+    } catch {
+      // channel may have been deleted or server restarting
     }
-    setMessages(merged);
-    setHasMoreMessages(latestMsgs.length >= 100);
-    setTasks(tks);
-    setSessions(sess);
   }, []);
 
   const refreshAll = useCallback(async () => {
@@ -367,12 +377,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     setTypingInfo(null);
     setStreamingMsg(null);
     setMessages([]);
-    setUnreadCounts((prev) => {
-      if (!prev[activeChannelId]) return prev;
-      const next = { ...prev };
-      delete next[activeChannelId];
-      return next;
-    });
+    setTasks([]);
+    setSessions([]);
     const pending = pendingJumpRef.current;
     const targetAround = pending && pending.cid === activeChannelId ? pending.msgId : undefined;
     if (pending && pending.cid === activeChannelId) {
@@ -381,6 +387,20 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     loadChannelData(activeChannelId, targetAround);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeChannelId, loadChannelData]);
+
+  // Clear unread badge whenever user is actually viewing that channel's chat/DM
+  useEffect(() => {
+    const viewingChat =
+      (nav.section === "dm" && Boolean(nav.dmAgentId)) ||
+      (nav.section === "project" && nav.projectTab === "discuss");
+    if (!viewingChat || !activeChannelId) return;
+    setUnreadCounts((prev) => {
+      if (!prev[activeChannelId]) return prev;
+      const next = { ...prev };
+      delete next[activeChannelId];
+      return next;
+    });
+  }, [activeChannelId, nav.dmAgentId, nav.projectTab, nav.section]);
 
   // Global Ctrl+K / Cmd+K shortcut
   useEffect(() => {
@@ -408,8 +428,11 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       ws = new WebSocket(`${proto}://${window.location.host}/ws/__all__`);
       ws.onopen = () => {
         backoffMs = 1000;
-        if (hasConnectedOnce && activeChannelIdRef.current) {
-          loadChannelData(activeChannelIdRef.current).catch(() => {});
+        if (hasConnectedOnce) {
+          refreshGlobalsRef.current().catch(() => {});
+          if (activeChannelIdRef.current) {
+            loadChannelData(activeChannelIdRef.current).catch(() => {});
+          }
         }
         hasConnectedOnce = true;
       };
@@ -438,7 +461,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
                 prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]
               );
               api.getUsage().then(setUsage).catch(() => {});
-            } else if (evCid && data.message.sender_type === "agent") {
+            }
+            if (
+              evCid &&
+              data.message.sender_type === "agent" &&
+              (evCid !== curCid || !isViewingChannelChatRef.current)
+            ) {
               setUnreadCounts((prev) => ({ ...prev, [evCid]: (prev[evCid] || 0) + 1 }));
             }
           } else if (data.type === "message_updated" && data.message && evCid === curCid) {
@@ -572,7 +600,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       section: "team",
       teamTab: tab,
-      selectedManagerId: managerId ?? prev.selectedManagerId,
+      selectedManagerId: managerId ?? "",
     }));
   }, []);
 
