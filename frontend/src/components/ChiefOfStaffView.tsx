@@ -22,6 +22,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  UserPlus,
   X,
 } from "lucide-react";
 import { api } from "../api";
@@ -37,7 +38,13 @@ import type {
   MissionStatusType,
   MissionSummary,
 } from "../types";
+import {
+  MISSION_TEMPLATES,
+  type AgentPresetId,
+  type MissionTemplate,
+} from "../utils/missionTemplates";
 import { AgentAvatar } from "./AgentAvatar";
+import { NewMissionModal } from "./NewMissionModal";
 import { TaskDagFlow } from "./TaskDagFlow";
 
 interface ChiefOfStaffViewProps {
@@ -46,6 +53,9 @@ interface ChiefOfStaffViewProps {
   agents: Agent[];
   missions: MissionSummary[];
   missionVersion?: number;
+  pendingLaunchChannelId?: string | null;
+  onConsumeLaunchChannel?: () => void;
+  onOpenNewAgent?: (preset?: AgentPresetId) => void;
   onRefreshAll: () => Promise<void>;
   onOpenChannelChat: (channelId: string) => void;
   onOpenTaskDetail: (taskId: string, channelId: string) => void;
@@ -80,6 +90,9 @@ export function ChiefOfStaffView({
   agents,
   missions,
   missionVersion = 0,
+  pendingLaunchChannelId = null,
+  onConsumeLaunchChannel,
+  onOpenNewAgent,
   onRefreshAll,
   onOpenChannelChat,
   onOpenTaskDetail,
@@ -89,6 +102,8 @@ export function ChiefOfStaffView({
   const [detail, setDetail] = useState<MissionDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
+  const [launchTemplateId, setLaunchTemplateId] = useState<MissionTemplate["id"] | null>(null);
+  const [launchChannelId, setLaunchChannelId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
 
@@ -102,87 +117,29 @@ export function ChiefOfStaffView({
   const [cpRemember, setCpRemember] = useState<Record<string, boolean>>({});
   const [resolvingCpId, setResolvingCpId] = useState<string | null>(null);
   const [copiedDigest, setCopiedDigest] = useState(false);
-
-  // New Mission Modal form state
-  const groupChannels = useMemo(
-    () => channels.filter((c) => c.type === "group" && !c.archived),
-    [channels]
-  );
-  const defaultChiefId = useMemo(
-    () =>
-      agents.find((a) => /pm|统筹|策划|architect|架构/i.test(`${a.id} ${a.name} ${a.role_title}`))
-        ?.id ||
-      agents[0]?.id ||
-      "pm",
-    [agents]
-  );
-
-  const [mTitle, setMTitle] = useState("");
-  const [mGoal, setMGoal] = useState("");
-  const [mChiefId, setMChiefId] = useState(defaultChiefId);
-  const [mCreateNewChannel, setMCreateNewChannel] = useState(false);
-  const [mChannelId, setMChannelId] = useState(
-    activeChannel?.type === "group" ? activeChannel.id : groupChannels[0]?.id || ""
-  );
-  const [mNewChannelName, setMNewChannelName] = useState("");
-  const [mMemberIds, setMMemberIds] = useState<string[]>(() => agents.map((a) => a.id));
-  const [mAutonomy, setMAutonomy] = useState<AutonomyLevelType>("balanced");
-  const [mEffortPolicy, setMEffortPolicy] = useState<EffortPolicyType>("auto");
-  const [mEffortCeiling, setMEffortCeiling] = useState<EffortType>("high");
-  const [mManualEffort, setMManualEffort] = useState<EffortType>("medium");
-  const [mMaxRejectInput, setMMaxRejectInput] = useState("2");
-  const [mAutoHandoff, setMAutoHandoff] = useState(true);
-  const [mTokenBudgetInput, setMTokenBudgetInput] = useState("150000");
-  const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
   const detailReqSeqRef = useRef(0);
 
-  const openCreateModal = useCallback(() => {
-    const preferredCh =
-      activeChannel &&
-      activeChannel.type === "group" &&
-      !activeChannel.archived &&
-      Boolean(activeChannel.workspace_path?.trim())
-        ? activeChannel
-        : groupChannels.find((c) => Boolean(c.workspace_path?.trim())) ||
-          (activeChannel && activeChannel.type === "group" && !activeChannel.archived
-            ? activeChannel
-            : groupChannels[0]) ||
-          null;
-    if (preferredCh) {
-      setMChannelId(preferredCh.id);
-      setMCreateNewChannel(false);
+  const openCreateModal = useCallback(
+    (tplId: MissionTemplate["id"] | null = null, chId: string | null = null) => {
+      setLaunchTemplateId(tplId);
+      setLaunchChannelId(chId);
+      setShowCreate(true);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!pendingLaunchChannelId) return;
+    const existingForCh = missions.find(
+      (m) => m.channel_id === pendingLaunchChannelId && m.status !== "completed" && m.status !== "stopped"
+    );
+    if (existingForCh) {
+      setSelectedId(existingForCh.id);
     } else {
-      setMChannelId("");
-      setMCreateNewChannel(true);
+      openCreateModal(null, pendingLaunchChannelId);
     }
-    if (!mChiefId && defaultChiefId) setMChiefId(defaultChiefId);
-    if (mMemberIds.length === 0 && agents.length > 0) setMMemberIds(agents.map((a) => a.id));
-    setCreateError(null);
-    setShowCreate(true);
-  }, [activeChannel, agents, defaultChiefId, groupChannels, mChiefId, mMemberIds.length]);
-
-  useEffect(() => {
-    if (!showCreate) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setShowCreate(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showCreate]);
-
-  // Keep default modal fields fresh when agents/channels load or get deleted
-  useEffect(() => {
-    if ((!mChiefId || !agents.some((a) => a.id === mChiefId)) && defaultChiefId) {
-      setMChiefId(defaultChiefId);
-    }
-    if (mMemberIds.length === 0 && agents.length > 0) setMMemberIds(agents.map((a) => a.id));
-    if (mChannelId && !groupChannels.some((c) => c.id === mChannelId)) {
-      setMChannelId(groupChannels[0]?.id || "");
-    } else if (!mChannelId && groupChannels[0]) {
-      setMChannelId(groupChannels[0].id);
-    }
-  }, [agents, defaultChiefId, groupChannels, mChiefId, mChannelId, mMemberIds.length]);
+    onConsumeLaunchChannel?.();
+  }, [missions, onConsumeLaunchChannel, openCreateModal, pendingLaunchChannelId]);
 
   useEffect(() => {
     if (!selectedId && missions.length > 0) {
@@ -226,57 +183,19 @@ export function ChiefOfStaffView({
   const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const channelMap = useMemo(() => new Map(channels.map((c) => [c.id, c])), [channels]);
 
-  const handleCreateMission = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!mTitle.trim() || !mGoal.trim() || creating) return;
-    const parsedMaxReject = Number.parseInt(mMaxRejectInput, 10);
-    const safeMaxReject = Number.isNaN(parsedMaxReject)
-      ? 2
-      : Math.max(0, Math.min(6, parsedMaxReject));
-    const parsedBudget = Number.parseInt(mTokenBudgetInput, 10);
-    const safeBudget = Number.isNaN(parsedBudget)
-      ? 150000
-      : Math.max(5000, Math.min(20000000, parsedBudget));
-    setCreating(true);
-    setCreateError(null);
-    try {
-      const created = await api.createMission({
-        title: mTitle.trim(),
-        goal: mGoal.trim(),
-        chief_agent_id: mChiefId || defaultChiefId,
-        channel_id: mCreateNewChannel ? null : mChannelId || null,
-        create_new_channel: mCreateNewChannel || !mChannelId,
-        new_channel_name: mNewChannelName.trim() || mTitle.trim(),
-        member_agent_ids: mMemberIds,
-        autonomy_level: mAutonomy,
-        effort_policy: mEffortPolicy,
-        effort_ceiling: mEffortCeiling,
-        manual_effort: mManualEffort,
-        max_reject_per_task: safeMaxReject,
-        auto_handoff: mAutoHandoff,
-        token_budget: safeBudget,
-        auto_start: true,
-      });
-      setShowCreate(false);
-      setMTitle("");
-      setMGoal("");
-      setMNewChannelName("");
-      setSelectedId(created.id);
-      setDetail(created);
-      setNotice(
-        tr(
-          `总控托管目标「${created.title}」已立项启动，总控正在拆解 DAG 任务...`,
-          `Chief of Staff mission "${created.title}" launched — decomposing tasks...`
-        )
-      );
-      await onRefreshAll();
-    } catch (err) {
-      const msg = tr(`立项失败：${String(err)}`, `Failed to launch mission: ${String(err)}`);
-      setCreateError(msg);
-      setNotice(msg);
-    } finally {
-      setCreating(false);
-    }
+  const handleMissionCreated = async (created: MissionDetail) => {
+    setShowCreate(false);
+    setLaunchTemplateId(null);
+    setLaunchChannelId(null);
+    setSelectedId(created.id);
+    setDetail(created);
+    setNotice(
+      tr(
+        `总控托管目标「${created.title}」已立项启动，总控正在拆解 DAG 任务...`,
+        `Chief of Staff mission "${created.title}" launched — decomposing tasks...`
+      )
+    );
+    await onRefreshAll();
   };
 
   const handleResolveCp = async (cp: MissionCheckpoint) => {
@@ -380,7 +299,7 @@ export function ChiefOfStaffView({
             <button
               type="button"
               data-testid="new-mission-btn"
-              onClick={openCreateModal}
+              onClick={() => openCreateModal()}
               className="h-7 px-2.5 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] text-white text-[12px] font-medium inline-flex items-center gap-1 shrink-0"
             >
               <Plus className="w-3.5 h-3.5" /> {tr("新目标", "New")}
@@ -403,7 +322,7 @@ export function ChiefOfStaffView({
               </p>
               <button
                 type="button"
-                onClick={openCreateModal}
+                onClick={() => openCreateModal()}
                 className="h-8 px-3.5 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] text-white text-[12px] font-medium inline-flex items-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" /> {tr("发起首个托管目标", "Launch First Mission")}
@@ -499,21 +418,147 @@ export function ChiefOfStaffView({
         )}
 
         {!detail ? (
-          <div className="h-full flex flex-col items-center justify-center text-[#8F959E] text-sm gap-2">
-            {loadingDetail ? (
+          loadingDetail ? (
+            <div className="h-full flex items-center justify-center">
               <Loader2 className="w-6 h-6 animate-spin text-[#3370FF]" />
-            ) : (
-              <>
-                <Compass className="w-8 h-8 text-[#C9CDD4]" />
-                <div>
-                  {tr(
-                    "选择左侧托管目标查看实时 DAG、拍板卡片与 1 分钟高管简报",
-                    "Select a mission on the left to monitor DAG progress, checkpoints & Executive Digest"
-                  )}
+            </div>
+          ) : (
+            /* Quick-Start Onboarding & Template Hub for First-Time Users */
+            <div data-testid="chief-onboarding-hub" className="max-w-4xl mx-auto py-6 space-y-6">
+              <div className="p-6 rounded-2xl bg-white border border-[#E5E6EB] shadow-[0_1px_3px_rgba(31,35,41,0.04)] space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EBF2FF] text-[#3370FF] text-[11px] font-medium">
+                      <Sparkles className="w-3 h-3" />
+                      {tr("总经理助理 · 全自主多 Agent 托管", "Chief of Staff · Autonomous Supervision")}
+                    </div>
+                    <h1 className="text-[20px] font-semibold text-[#1F2329]">
+                      {tr("给总控一个大目标，其余拆活、审查、打回交给他", "Give Your Chief a Goal — Let It Plan, Delegate & Review")}
+                    </h1>
+                    <p className="text-[12.5px] text-[#646A73] max-w-2xl">
+                      {tr(
+                        "不懂开发流程也能直接上手：挑一个下方场景模板微调填空，总控会自动拆成并行任务树、在预算与强度上限内调度开发/测试，只在你关心的红线节点请你拍板。",
+                        "Pick any scenario template below and fill the guided form. Your Chief auto-plans a parallel task DAG, runs quality gates & code reviews within caps, and only interrupts for key decisions."
+                      )}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {onOpenNewAgent && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenNewAgent("chief")}
+                        className="h-8 px-3 rounded-lg bg-[#F5F6F7] hover:bg-[#EBEDF0] text-[#1F2329] text-[12px] font-medium inline-flex items-center gap-1.5"
+                      >
+                        <UserPlus className="w-3.5 h-3.5 text-[#3370FF]" />
+                        {tr("新建专职总控 Bot", "Create Chief Bot")}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openCreateModal()}
+                      className="h-8 px-3.5 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] text-white text-[12px] font-medium inline-flex items-center gap-1.5"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      {tr("空白引导表单", "Custom Brief")}
+                    </button>
+                  </div>
                 </div>
-              </>
-            )}
-          </div>
+
+                {/* 4-Step Visual How-It-Works */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1">
+                  {[
+                    {
+                      step: "01",
+                      zh: "按模板写大目标",
+                      en: "Fill Guided Brief",
+                      dZh: "写清目标、不改边界、交付物与验收红线",
+                      dEn: "Objective, guardrails, deliverables & sign-off triggers",
+                    },
+                    {
+                      step: "02",
+                      zh: "自动拆 DAG 并行派活",
+                      en: "Auto-Plan DAG",
+                      dZh: "按成员专长与思考强度上限自动分配多路任务",
+                      dEn: "Splits parallel & dependent tasks within effort caps",
+                    },
+                    {
+                      step: "03",
+                      zh: "审 Diff 打回 & 自动换将",
+                      en: "Review & Auto-Handoff",
+                      dZh: "质量门禁 0 Token 预审，连续失败自动换将防死循环",
+                      dEn: "Line-level rejections, auto-handoff & budget breakers",
+                    },
+                    {
+                      step: "04",
+                      zh: "关键拍板 + 1 分钟简报",
+                      en: "Sign-Off & Digest",
+                      dZh: "方案卡片一键拍板，交付可合入分支与高管简报",
+                      dEn: "Option-card approvals, safe git merge & Markdown digest",
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.step}
+                      className="p-3 rounded-xl bg-[#FAFAFB] border border-[#E5E6EB] space-y-1"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10.5px] font-mono font-semibold text-[#3370FF] bg-[#EBF2FF] px-1.5 py-0.5 rounded">
+                          {item.step}
+                        </span>
+                        <span className="text-[12.5px] font-semibold text-[#1F2329]">
+                          {isEn ? item.en : item.zh}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#646A73] leading-relaxed">
+                        {isEn ? item.dEn : item.dZh}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 4 Clickable Scenario Template Cards */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-[13.5px] font-semibold text-[#1F2329]">
+                    {tr("选择场景模板立即开跑（点击自动填好 4 栏任务单与推荐护栏）", "Start from a Scenario Template (Pre-fills Brief & Recommended Guardrails)")}
+                  </h2>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {MISSION_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      data-testid={`hub-tpl-${tpl.id}`}
+                      onClick={() => openCreateModal(tpl.id)}
+                      className="group p-4 rounded-2xl bg-white border border-[#E5E6EB] hover:border-[#3370FF] hover:shadow-sm text-left transition space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[14px] font-semibold text-[#1F2329] group-hover:text-[#3370FF] transition">
+                          {isEn ? tpl.nameEn : tpl.nameZh}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-[#EBF2FF] text-[#3370FF] text-[10.5px] font-medium">
+                          {isEn ? tpl.badgeEn : tpl.badgeZh}
+                        </span>
+                      </div>
+                      <p className="text-[12px] text-[#646A73] leading-relaxed">
+                        {isEn ? tpl.taglineEn : tpl.taglineZh}
+                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#8F959E] font-mono">
+                        <span>
+                          {tpl.recommended.autonomy_level} · cap:{tpl.recommended.effort_ceiling} ·{" "}
+                          {(tpl.recommended.token_budget / 1000).toFixed(0)}k tok
+                        </span>
+                        <span className="text-[#3370FF] font-sans font-medium inline-flex items-center gap-0.5">
+                          {tr("套用模板", "Use template")}
+                          <ArrowRight className="w-3 h-3" />
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )
         ) : (
           <>
             {/* Top Mission Control Card */}
@@ -1051,334 +1096,22 @@ export function ChiefOfStaffView({
         )}
       </main>
 
-      {/* New Chief of Staff Mission Modal */}
+      {/* Guided Chief of Staff Mission Modal */}
       {showCreate && (
-        <div
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowCreate(false);
+        <NewMissionModal
+          channels={channels}
+          activeChannel={activeChannel}
+          agents={agents}
+          initialTemplateId={launchTemplateId}
+          initialChannelId={launchChannelId}
+          onClose={() => {
+            setShowCreate(false);
+            setLaunchTemplateId(null);
+            setLaunchChannelId(null);
           }}
-          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4"
-        >
-          <form
-            onSubmit={handleCreateMission}
-            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-white border border-[#E5E6EB] rounded-2xl p-5 shadow-2xl space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-[16px] font-semibold text-[#1F2329]">
-                  {tr("发起总控托管目标（总经理助理模式）", "Launch Chief of Staff Mission")}
-                </h3>
-                <p className="text-[12px] text-[#646A73]">
-                  {tr(
-                    "交一个总目标，总控自动拉群拆任务、按策略派活并审 Diff 打回，只在关键点找你拍板。",
-                    "Provide a high-level goal; your Chief decomposes a DAG, delegates with effort caps, reviews/rejects code, and only interrupts for key checkpoints."
-                  )}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowCreate(false)}
-                className="text-[#8F959E] hover:text-[#1F2329]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3 text-[12.5px]">
-              <input
-                required
-                value={mTitle}
-                onChange={(e) => setMTitle(e.target.value)}
-                placeholder={tr("目标标题，如：重构登录鉴权模块并补齐端到端单测", "Mission title, e.g. Refactor auth middleware & add E2E tests")}
-                className="w-full px-3 py-2 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] focus:border-[#3370FF] focus:bg-white outline-none"
-              />
-              <textarea
-                required
-                rows={3}
-                value={mGoal}
-                onChange={(e) => setMGoal(e.target.value)}
-                placeholder={tr(
-                  "详细目标、边界约束、期望交付物（代码 + 文档）...",
-                  "Detailed goal, constraints, and expected deliverables (code + docs)..."
-                )}
-                className="w-full px-3 py-2 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] focus:border-[#3370FF] focus:bg-white outline-none"
-              />
-
-              {/* Channel Binding vs Spin Up New Channel */}
-              <div className="p-3 rounded-xl bg-[#F7F8FA] border border-[#E5E6EB] space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[#1F2329] text-[12px]">
-                    {tr("1. 总控角色与工作群", "1. Chief Agent & Workspace Channel")}
-                  </span>
-                  <div className="inline-flex rounded-lg bg-white border border-[#DEE0E3] p-0.5 text-[11.5px]">
-                    <button
-                      type="button"
-                      onClick={() => setMCreateNewChannel(false)}
-                      className={`px-2 py-0.5 rounded-md ${
-                        !mCreateNewChannel ? "bg-[#3370FF] text-white font-medium" : "text-[#646A73]"
-                      }`}
-                    >
-                      {tr("在现有群托管", "Existing Channel")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMCreateNewChannel(true)}
-                      className={`px-2 py-0.5 rounded-md ${
-                        mCreateNewChannel ? "bg-[#3370FF] text-white font-medium" : "text-[#646A73]"
-                      }`}
-                    >
-                      {tr("一键拉新群", "Spin Up New Channel")}
-                    </button>
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  <label className="space-y-1">
-                    <span className="text-[11px] text-[#646A73]">{tr("总控 Bot（总经理助理）", "Chief Agent")}</span>
-                    <select
-                      value={mChiefId}
-                      onChange={(e) => setMChiefId(e.target.value)}
-                      className="w-full h-8 px-2 rounded-lg bg-white border border-[#DEE0E3]"
-                    >
-                      {agents.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name} ({a.engine})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {!mCreateNewChannel ? (
-                    <label className="space-y-1">
-                      <span className="text-[11px] text-[#646A73]">{tr("目标项目群", "Target Channel")}</span>
-                      {groupChannels.length > 0 ? (
-                        <select
-                          value={mChannelId}
-                          onChange={(e) => setMChannelId(e.target.value)}
-                          className="w-full h-8 px-2 rounded-lg bg-white border border-[#DEE0E3]"
-                        >
-                          {groupChannels.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              #{c.name}
-                              {!c.workspace_path?.trim()
-                                ? tr("（未绑工作区）", " (no workspace)")
-                                : ""}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <div className="h-8 px-2.5 rounded-lg bg-white border border-[#DEE0E3] text-[#8F959E] text-[11.5px] flex items-center">
-                          {tr("暂无可用群，提交时将自动拉新群", "No existing channels — will spin up a new one")}
-                        </div>
-                      )}
-                    </label>
-                  ) : (
-                    <label className="space-y-1">
-                      <span className="text-[11px] text-[#646A73]">{tr("新建项目群名称", "New Channel Name")}</span>
-                      <input
-                        value={mNewChannelName}
-                        onChange={(e) => setMNewChannelName(e.target.value)}
-                        placeholder={mTitle.trim() || tr("留空默认同目标标题", "Defaults to mission title")}
-                        className="w-full h-8 px-2.5 rounded-lg bg-white border border-[#DEE0E3] outline-none focus:border-[#3370FF]"
-                      />
-                    </label>
-                  )}
-                </div>
-                {mCreateNewChannel && (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {agents.map((a) => {
-                      const picked = mMemberIds.includes(a.id);
-                      return (
-                        <button
-                          key={a.id}
-                          type="button"
-                          onClick={() =>
-                            setMMemberIds((prev) =>
-                              picked ? prev.filter((x) => x !== a.id) : [...prev, a.id]
-                            )
-                          }
-                          className={`px-2 py-0.5 rounded-full text-[11px] border ${
-                            picked
-                              ? "bg-[#EBF2FF] border-[#3370FF] text-[#3370FF] font-medium"
-                              : "bg-white border-[#DEE0E3] text-[#646A73]"
-                          }`}
-                        >
-                          {a.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* 3 Autonomy Tiers */}
-              <div className="space-y-1.5">
-                <div className="font-semibold text-[#1F2329] text-[12px]">
-                  {tr("2. 老板介入深度（3 档自主度）", "2. Autonomy Tier")}
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                  {(
-                    [
-                      {
-                        id: "strict",
-                        zh: "步步汇报",
-                        en: "Strict",
-                        descZh: "先审规划再开跑，每个子任务和合并都请你拍板",
-                        descEn: "Approve plan first; sign off every task & merge",
-                      },
-                      {
-                        id: "balanced",
-                        zh: "里程碑拍板（推荐）",
-                        en: "Balanced (Rec)",
-                        descZh: "自动拆活审改打回，仅关键节点与终审合并找你",
-                        descEn: "Auto-delegate & review; pause only at key checkpoints",
-                      },
-                      {
-                        id: "autonomous",
-                        zh: "全自动冲刺",
-                        en: "Autonomous",
-                        descZh: "一路跑到出 1 分钟高管简报，超限熔断才提醒",
-                        descEn: "Run end-to-end to Executive Digest; alert on breakers",
-                      },
-                    ] as const
-                  ).map((tier) => (
-                    <button
-                      key={tier.id}
-                      type="button"
-                      onClick={() => setMAutonomy(tier.id)}
-                      className={`p-2.5 rounded-xl border text-left transition space-y-1 ${
-                        mAutonomy === tier.id
-                          ? "bg-[#EBF2FF]/70 border-[#3370FF]"
-                          : "bg-white border-[#E5E6EB] hover:border-[#C9CDD4]"
-                      }`}
-                    >
-                      <div className="font-semibold text-[#1F2329]">
-                        {isEn ? tier.en : tier.zh}
-                      </div>
-                      <div className="text-[11px] text-[#646A73] leading-snug">
-                        {isEn ? tier.descEn : tier.descZh}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Effort Policy + Guardrails */}
-              <div className="p-3 rounded-xl bg-[#F7F8FA] border border-[#E5E6EB] grid grid-cols-2 md:grid-cols-4 gap-2.5">
-                <label className="space-y-1">
-                  <span className="text-[11px] text-[#646A73]">{tr("强度调度模式", "Effort Policy")}</span>
-                  <select
-                    value={mEffortPolicy}
-                    onChange={(e) => setMEffortPolicy(e.target.value as EffortPolicyType)}
-                    className="w-full h-8 px-2 rounded-lg bg-white border border-[#DEE0E3] text-[12px]"
-                  >
-                    <option value="auto">{tr("智能动态调强度", "Smart Auto")}</option>
-                    <option value="manual">{tr("手动锁定强度", "Manual Fixed")}</option>
-                  </select>
-                </label>
-                {mEffortPolicy === "auto" ? (
-                  <label className="space-y-1">
-                    <span className="text-[11px] text-[#646A73]">{tr("强度上限（Ceiling）", "Effort Ceiling")}</span>
-                    <select
-                      value={mEffortCeiling}
-                      onChange={(e) => setMEffortCeiling(e.target.value as EffortType)}
-                      className="w-full h-8 px-2 rounded-lg bg-white border border-[#DEE0E3] text-[12px]"
-                    >
-                      {EFFORT_OPTIONS.map((lv) => (
-                        <option key={lv} value={lv}>
-                          {lv}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : (
-                  <label className="space-y-1">
-                    <span className="text-[11px] text-[#646A73]">{tr("固定强度", "Fixed Effort")}</span>
-                    <select
-                      value={mManualEffort}
-                      onChange={(e) => setMManualEffort(e.target.value as EffortType)}
-                      className="w-full h-8 px-2 rounded-lg bg-white border border-[#DEE0E3] text-[12px]"
-                    >
-                      {EFFORT_OPTIONS.map((lv) => (
-                        <option key={lv} value={lv}>
-                          {lv}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                <label className="space-y-1">
-                  <span className="text-[11px] text-[#646A73]">{tr("单任务打回上限", "Max Rejects/Task")}</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={6}
-                    value={mMaxRejectInput}
-                    onChange={(e) => setMMaxRejectInput(e.target.value)}
-                    onBlur={() => {
-                      const n = Number.parseInt(mMaxRejectInput, 10);
-                      setMMaxRejectInput(String(Number.isNaN(n) ? 2 : Math.max(0, Math.min(6, n))));
-                    }}
-                    className="w-full h-8 px-2 rounded-lg bg-white border border-[#DEE0E3] font-mono text-[12px]"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-[11px] text-[#646A73]">{tr("净 Token 预算熔断", "Net Token Budget")}</span>
-                  <input
-                    type="number"
-                    min={5000}
-                    max={20000000}
-                    step={1}
-                    value={mTokenBudgetInput}
-                    onChange={(e) => setMTokenBudgetInput(e.target.value)}
-                    onBlur={() => {
-                      const n = Number.parseInt(mTokenBudgetInput, 10);
-                      setMTokenBudgetInput(
-                        String(Number.isNaN(n) ? 150000 : Math.max(5000, Math.min(20000000, n)))
-                      );
-                    }}
-                    className="w-full h-8 px-2 rounded-lg bg-white border border-[#DEE0E3] font-mono text-[12px]"
-                  />
-                </label>
-                <label className="col-span-2 md:col-span-4 flex items-center gap-2 text-[12px] text-[#1F2329] pt-0.5">
-                  <input
-                    type="checkbox"
-                    checked={mAutoHandoff}
-                    onChange={(e) => setMAutoHandoff(e.target.checked)}
-                    className="rounded accent-[#3370FF]"
-                  />
-                  {tr(
-                    "单任务连续打回超上限时，自动换另一位可写代码的 AI 员工接力重试一次再熔断",
-                    "Auto-handoff to another coding agent once when a task exceeds max rejections"
-                  )}
-                </label>
-              </div>
-            </div>
-
-            {createError && (
-              <div className="px-3 py-2 rounded-lg bg-[#FEECEB] border border-[#F54A45]/30 text-[#D92D20] text-[12px] flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span className="break-words">{createError}</span>
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-[#F0F1F5]">
-              <button
-                type="button"
-                onClick={() => setShowCreate(false)}
-                className="px-3.5 py-1.5 rounded-lg border border-[#DEE0E3] text-[#646A73] text-[12.5px] hover:bg-[#F5F6F7]"
-              >
-                {tr("取消", "Cancel")}
-              </button>
-              <button
-                type="submit"
-                disabled={creating || !mTitle.trim() || !mGoal.trim()}
-                className="px-4 py-1.5 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] disabled:opacity-40 text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
-              >
-                <Compass className="w-3.5 h-3.5" />
-                {creating ? tr("启动中...", "Launching...") : tr("交由总控立即启动", "Launch Chief Mission")}
-              </button>
-            </div>
-          </form>
-        </div>
+          onCreated={handleMissionCreated}
+          onOpenNewAgent={onOpenNewAgent}
+        />
       )}
     </div>
   );

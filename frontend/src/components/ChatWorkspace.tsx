@@ -7,6 +7,7 @@ import {
   ArrowDown,
   BookmarkPlus,
   Check,
+  Compass,
   Copy,
   Eraser,
   ExternalLink,
@@ -97,6 +98,7 @@ interface ChatWorkspaceProps {
   onDeleteChannel: (id: string) => Promise<void>;
   onOpenTaskDetail: (taskId: string) => void;
   onOpenArtifacts: () => void;
+  onOpenChiefMode?: (channelId: string) => void;
   onRefreshAll: () => Promise<void>;
 }
 
@@ -149,6 +151,7 @@ export function ChatWorkspace({
   onDeleteChannel,
   onOpenTaskDetail,
   onOpenArtifacts,
+  onOpenChiefMode,
   onRefreshAll,
 }: ChatWorkspaceProps) {
   const { isEn, tr } = useI18n();
@@ -694,6 +697,24 @@ export function ChatWorkspace({
                   <Globe className="w-3.5 h-3.5 shrink-0 text-[#0284c7]" />
                   <span>{tr("本地预览", "Live Preview")}</span>
                 </button>
+                {onOpenChiefMode && (
+                  <>
+                    <span className="text-[#DEE0E3]">|</span>
+                    <button
+                      type="button"
+                      data-testid="chat-open-chief-btn"
+                      onClick={() => onOpenChiefMode(channel.id)}
+                      title={tr(
+                        "交由总经理助理（总控 Bot）自动拆任务、派活、审 Diff 打回并汇报",
+                        "Hand off a high-level goal in this channel to Chief of Staff autonomous mode"
+                      )}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#EBF2FF]/80 hover:bg-[#DCE8FF] text-[#3370FF] font-medium transition"
+                    >
+                      <Compass className="w-3.5 h-3.5 shrink-0" />
+                      <span>{tr("总控托管", "Chief Mode")}</span>
+                    </button>
+                  </>
+                )}
               </div>
             ) : (
               <div className="text-[12px] text-[#8F959E] truncate">{channel.description}</div>

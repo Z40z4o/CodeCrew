@@ -10,6 +10,7 @@ import { NewAgentModal, NewGroupModal } from "./components/Modals";
 import { SettingsUsageView } from "./components/SettingsUsageView";
 import { TaskBoardView } from "./components/TaskBoardView";
 import { useI18n } from "./i18n";
+import type { AgentPresetId } from "./utils/missionTemplates";
 import type {
   Agent,
   Channel,
@@ -67,6 +68,13 @@ export default function App() {
   const [liveLogs, setLiveLogs] = useState<Record<string, string[]>>({});
   const [showNewGroup, setShowNewGroup] = useState(false);
   const [showNewAgent, setShowNewAgent] = useState(false);
+  const [newAgentPreset, setNewAgentPreset] = useState<AgentPresetId | null>(null);
+  const [chiefLaunchChannelId, setChiefLaunchChannelId] = useState<string | null>(null);
+
+  const openNewAgentModal = useCallback((preset?: AgentPresetId) => {
+    setNewAgentPreset(preset || null);
+    setShowNewAgent(true);
+  }, []);
 
   const loadGlobals = useCallback(async () => {
     api.getHealth().then(setHealth).catch(() => {});
@@ -389,7 +397,7 @@ export default function App() {
           onArchiveChannel={handleArchiveChannel}
           onDeleteChannel={handleDeleteChannel}
           onOpenNewGroup={() => setShowNewGroup(true)}
-          onOpenNewAgent={() => setShowNewAgent(true)}
+          onOpenNewAgent={() => openNewAgentModal()}
           onDeleteAgent={handleDeleteAgent}
         />
       )}
@@ -435,6 +443,10 @@ export default function App() {
             setActiveView("tasks");
           }}
           onOpenArtifacts={() => setActiveView("artifacts")}
+          onOpenChiefMode={(cid) => {
+            setChiefLaunchChannelId(cid);
+            setActiveView("chief");
+          }}
           onRefreshAll={refreshAll}
         />
       )}
@@ -464,6 +476,9 @@ export default function App() {
           agents={agents}
           missions={missions}
           missionVersion={missionVersion}
+          pendingLaunchChannelId={chiefLaunchChannelId}
+          onConsumeLaunchChannel={() => setChiefLaunchChannelId(null)}
+          onOpenNewAgent={openNewAgentModal}
           onRefreshAll={refreshAll}
           onOpenChannelChat={(cid) => {
             setActiveChannelId(cid);
@@ -506,7 +521,7 @@ export default function App() {
           health={health}
           orchestratorConfig={orchConfig}
           onRefreshAll={refreshAll}
-          onOpenNewAgent={() => setShowNewAgent(true)}
+          onOpenNewAgent={() => openNewAgentModal()}
           onDeleteAgent={handleDeleteAgent}
         />
       )}
@@ -531,7 +546,11 @@ export default function App() {
           codexModels={health?.codex_models || []}
           claudeModels={health?.claude_models || []}
           codexModelEfforts={health?.codex_model_efforts || {}}
-          onClose={() => setShowNewAgent(false)}
+          initialPreset={newAgentPreset}
+          onClose={() => {
+            setShowNewAgent(false);
+            setNewAgentPreset(null);
+          }}
           onCreate={async (payload) => {
             await api.createAgent(payload);
             await loadGlobals();

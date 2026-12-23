@@ -1,8 +1,9 @@
-import { useState } from "react";
-import { FolderOpen, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { FolderOpen, Sparkles, X } from "lucide-react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import type { Agent, EffortType, EngineType, SandboxModeType } from "../types";
+import { AGENT_ROLE_PRESETS, type AgentPresetId } from "../utils/missionTemplates";
 import { AgentAvatar, AVATAR_COLOR_PALETTE, AVATAR_EMOJI_PRESETS } from "./AgentAvatar";
 import {
   EffortSelector,
@@ -226,6 +227,7 @@ interface NewAgentModalProps {
   codexModels: string[];
   claudeModels?: string[];
   codexModelEfforts: Record<string, EffortType[]>;
+  initialPreset?: AgentPresetId | null;
   onClose: () => void;
   onCreate: (payload: Omit<Agent, "id" | "created_at">) => Promise<void>;
 }
@@ -235,10 +237,11 @@ export function NewAgentModal({
   codexModels,
   claudeModels = [],
   codexModelEfforts,
+  initialPreset = null,
   onClose,
   onCreate,
 }: NewAgentModalProps) {
-  const { tr } = useI18n();
+  const { isEn, tr } = useI18n();
   const [name, setName] = useState("");
   const [roleTitle, setRoleTitle] = useState("");
   const [avatarColor, setAvatarColor] = useState(AVATAR_COLOR_PALETTE[0]);
@@ -249,6 +252,38 @@ export function NewAgentModal({
   const [effort, setEffort] = useState<EffortType>("low");
   const [canExec, setCanExec] = useState(false);
   const [allowSkills, setAllowSkills] = useState(true);
+  const [activePreset, setActivePreset] = useState<AgentPresetId | null>(null);
+
+  const applyRolePreset = (presetId: AgentPresetId) => {
+    const p = AGENT_ROLE_PRESETS.find((x) => x.id === presetId);
+    if (!p) return;
+    setActivePreset(p.id);
+    setName(isEn ? p.nameEn : p.nameZh);
+    setRoleTitle(isEn ? p.roleTitleEn : p.roleTitleZh);
+    setAvatarColor(p.color);
+    setAvatarUrl(`emoji:${p.emoji}`);
+    setSystemPrompt(isEn ? p.promptEn : p.promptZh);
+    setCanExec(p.canExecuteCode);
+    setEffort(p.effort);
+  };
+
+  useEffect(() => {
+    if (initialPreset) {
+      applyRolePreset(initialPreset);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPreset]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [onClose]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -271,16 +306,48 @@ export function NewAgentModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[1px] flex items-center justify-center p-4">
+    <div
+      data-testid="new-agent-modal"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-[60] bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4"
+    >
       <form
         onSubmit={submit}
-        className="w-full max-w-lg bg-white border border-[#E5E6EB] rounded-2xl p-5 shadow-xl space-y-3.5"
+        className="w-full max-w-lg max-h-[92vh] overflow-y-auto bg-white border border-[#E5E6EB] rounded-2xl p-5 shadow-xl space-y-3.5"
       >
         <div className="flex items-center justify-between">
           <h3 className="text-[15px] font-semibold text-[#1F2329]">{tr("新增 AI 员工角色", "New AI Agent")}</h3>
           <button type="button" onClick={onClose} className="text-[#8F959E] hover:text-[#1F2329]">
             <X className="w-4 h-4" />
           </button>
+        </div>
+
+        {/* One-Click Role Presets */}
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-medium text-[#646A73] inline-flex items-center gap-1">
+            <Sparkles className="w-3 h-3 text-[#3370FF]" />
+            {tr("一键套用岗位模板（自动填好职责、Prompt 与权限）：", "One-click role presets:")}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {AGENT_ROLE_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                data-testid={`agent-preset-${p.id}`}
+                onClick={() => applyRolePreset(p.id)}
+                className={`px-2.5 py-1 rounded-lg border text-[11.5px] transition inline-flex items-center gap-1 ${
+                  activePreset === p.id
+                    ? "bg-[#EBF2FF] border-[#3370FF] text-[#3370FF] font-medium"
+                    : "bg-[#FAFAFB] border-[#DEE0E3] text-[#4E5969] hover:border-[#3370FF]/60 hover:bg-white"
+                }`}
+              >
+                <span>{p.emoji}</span>
+                <span>{isEn ? p.labelEn : p.labelZh}</span>
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="space-y-2.5 text-[13px]">
