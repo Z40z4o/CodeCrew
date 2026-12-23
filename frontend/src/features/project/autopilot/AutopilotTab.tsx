@@ -39,6 +39,7 @@ import {
   Button,
   Card,
   MarkdownProse,
+  ProgressRing,
   StudioAvatar,
   studioInputCls,
   studioSelectCls,
@@ -278,7 +279,21 @@ export function AutopilotTab({ channel }: { channel: Channel }) {
               {/* Mission Command Card */}
               <Card className="p-4 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1.5 min-w-0 flex-1">
+                  <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                    <ProgressRing
+                      value={
+                        detail.tasks_total > 0
+                          ? Math.round((detail.tasks_done / detail.tasks_total) * 100)
+                          : detail.status === "completed"
+                          ? 100
+                          : 0
+                      }
+                      size={52}
+                      stroke={5}
+                      color={detail.status === "completed" ? "var(--success)" : "var(--accent)"}
+                      label={`${detail.tasks_done}/${detail.tasks_total}`}
+                    />
+                    <div className="space-y-1.5 min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-[18px] font-bold tracking-[-0.015em] text-[var(--ink-primary)]">
                         {detail.title}
@@ -313,6 +328,7 @@ export function AutopilotTab({ channel }: { channel: Channel }) {
                         {tr(`进度轮次 ${detail.cycles_done}/${detail.max_cycles}`, `Cycles ${detail.cycles_done}/${detail.max_cycles}`)}
                       </span>
                     </div>
+                  </div>
                   </div>
 
                   {/* Live Actions */}

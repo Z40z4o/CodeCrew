@@ -3,6 +3,7 @@ import {
   Archive,
   ChevronDown,
   ChevronRight,
+  Command,
   Compass,
   FolderKanban,
   Home,
@@ -16,7 +17,6 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
-  Sparkles,
   Sun,
   Users,
   X,
@@ -54,14 +54,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
 
-  const activeProjects = useMemo(
-    () => groupChannels.filter((c) => !c.archived),
-    [groupChannels]
-  );
-  const archivedProjects = useMemo(
-    () => groupChannels.filter((c) => c.archived),
-    [groupChannels]
-  );
+  const activeProjects = useMemo(() => groupChannels.filter((c) => !c.archived), [groupChannels]);
+  const archivedProjects = useMemo(() => groupChannels.filter((c) => c.archived), [groupChannels]);
 
   const projectPendingMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -84,9 +78,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const closeMobile = () => setMobileOpen(false);
 
   const renderSidebarInner = (compact: boolean) => (
-    <div className="h-full flex flex-col bg-[var(--bg-sidebar)] border-r border-[var(--border)] select-none">
-      {/* Brand Row */}
-      <div className={`h-14 px-3 flex items-center ${compact ? "justify-center" : "justify-between"} shrink-0`}>
+    <div className="h-full flex flex-col bg-[var(--bg-shell)] select-none">
+      {/* Studio Brand Header */}
+      <div className={`h-14 px-3.5 flex items-center ${compact ? "justify-center" : "justify-between"} shrink-0`}>
         <button
           type="button"
           onClick={() => {
@@ -96,16 +90,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           className="flex items-center gap-2.5 min-w-0 group"
           title="AI Company Hub"
         >
-          <div className="w-8 h-8 rounded-xl bg-[var(--accent)] text-white flex items-center justify-center shadow-sm shrink-0 group-hover:scale-[1.03] transition-transform">
-            <Sparkles className="w-4 h-4" />
+          <div className="w-8 h-8 rounded-xl bg-[var(--cta-bg)] text-[var(--cta-ink)] flex items-center justify-center shadow-[var(--shadow-cta)] shrink-0 relative overflow-hidden group-hover:scale-[1.03] transition-transform">
+            <span
+              className="w-2.5 h-2.5 rounded-full absolute top-1.5 right-1.5"
+              style={{ background: "var(--accent)" }}
+            />
+            <span className="font-bold text-[12px] tracking-tighter">AI</span>
           </div>
           {!compact && (
             <div className="min-w-0 text-left">
-              <div className="text-[14px] font-bold tracking-[-0.02em] text-[var(--ink-primary)] truncate">
+              <div className="text-[13.5px] font-bold tracking-[-0.025em] text-[var(--ink-primary)] truncate leading-tight">
                 AI Company Hub
               </div>
               <div className="text-[10.5px] text-[var(--ink-muted)] truncate">
-                {tr("智能协作工作室", "Personal AI Studio")}
+                {tr("个人 AI 虚拟公司", "Personal AI Studio")}
               </div>
             </div>
           )}
@@ -122,8 +120,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
       </div>
 
-      {/* Quick Search / Command Palette Trigger */}
-      <div className={`px-3 pb-2.5 shrink-0 ${compact ? "flex justify-center" : ""}`}>
+      {/* Spotlight Trigger */}
+      <div className={`px-3 pb-3 shrink-0 ${compact ? "flex justify-center" : ""}`}>
         <button
           type="button"
           data-testid="open-command-palette-btn"
@@ -131,27 +129,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             setCommandPaletteOpen(true);
             closeMobile();
           }}
-          title={tr("快捷搜索与指令 (Ctrl+K)", "Quick search & commands (Ctrl+K)")}
+          title={tr("全局搜索与指令 (Ctrl+K)", "Quick jump & search (Ctrl+K)")}
           className={
             compact
-              ? "w-9 h-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] flex items-center justify-center transition"
-              : "w-full h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--border-strong)] text-[var(--ink-muted)] hover:text-[var(--ink-secondary)] flex items-center justify-between gap-2 text-[12.5px] transition"
+              ? "w-9 h-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] shadow-[var(--shadow-xs)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] flex items-center justify-center transition"
+              : "w-full h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--border-strong)] shadow-[var(--shadow-xs)] text-[var(--ink-muted)] hover:text-[var(--ink-secondary)] flex items-center justify-between gap-2 text-[12.5px] transition"
           }
         >
           <span className="inline-flex items-center gap-2 truncate">
             <Search className="w-3.5 h-3.5 shrink-0" />
-            {!compact && <span>{tr("快速跳转 / 搜消息...", "Jump or search...")}</span>}
+            {!compact && <span>{tr("搜索 / 快速跳转...", "Search or jump...")}</span>}
           </span>
           {!compact && (
-            <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-inset)] border border-[var(--border)] font-mono text-[10px] text-[var(--ink-muted)] shrink-0">
-              Ctrl K
+            <kbd className="px-1.5 py-0.5 rounded-md bg-[var(--bg-inset)] border border-[var(--border)] font-mono text-[10px] text-[var(--ink-muted)] inline-flex items-center gap-0.5 shrink-0">
+              <Command className="w-2.5 h-2.5" />K
             </kbd>
           )}
         </button>
       </div>
 
       {/* Primary Pillars */}
-      <nav className="px-2.5 space-y-1 shrink-0">
+      <nav className="px-2.5 space-y-0.5 shrink-0">
         {[
           {
             id: "home" as const,
@@ -160,7 +158,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             zh: "工作台",
             en: "Home",
             badge: pendingCheckpointsCount,
-            badgeTone: "warn" as const,
             onClick: () => {
               goHome();
               closeMobile();
@@ -173,7 +170,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             zh: "AI 团队",
             en: "AI Team",
             badge: 0,
-            badgeTone: "neutral" as const,
             onClick: () => {
               openTeam();
               closeMobile();
@@ -186,7 +182,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             zh: "控制台",
             en: "Control",
             badge: 0,
-            badgeTone: "neutral" as const,
             onClick: () => {
               openControl();
               closeMobile();
@@ -202,21 +197,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               data-testid={item.testId}
               onClick={item.onClick}
               title={compact ? tr(item.zh, item.en) : undefined}
-              className={`w-full h-9 ${compact ? "justify-center px-0" : "px-2.5 justify-between"} rounded-xl flex items-center gap-2 text-[13px] font-medium transition-colors relative ${
+              className={`w-full h-9 ${compact ? "justify-center px-0" : "px-2.5 justify-between"} rounded-xl flex items-center gap-2 text-[13px] transition-all relative ${
                 active
-                  ? "bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs border border-[var(--border)]"
-                  : "text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)] border border-transparent"
+                  ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold shadow-[var(--shadow-xs)] border border-[var(--border)]"
+                  : "text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)] font-medium border border-transparent"
               }`}
             >
               <span className="inline-flex items-center gap-2.5 min-w-0">
-                <Icon className="w-4 h-4 shrink-0" />
+                <Icon className={`w-4 h-4 shrink-0 ${active ? "text-[var(--accent)]" : ""}`} />
                 {!compact && <span className="truncate">{tr(item.zh, item.en)}</span>}
               </span>
               {item.badge > 0 && (
                 <span
                   className={`${
                     compact ? "absolute -top-1 -right-1" : ""
-                  } min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--warn)] text-white text-[10px] font-semibold flex items-center justify-center tabular-nums`}
+                  } min-w-[18px] h-[18px] px-1.5 rounded-full bg-[var(--brand)] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs`}
                 >
                   {item.badge > 99 ? "99+" : item.badge}
                 </span>
@@ -226,18 +221,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         })}
       </nav>
 
-      {/* Scrollable Projects & Direct Chat List */}
-      <div className="flex-1 overflow-y-auto px-2.5 pt-4 pb-3 space-y-4">
-        {/* Projects Section */}
+      {/* Scrollable Projects & Teammates */}
+      <div className="flex-1 overflow-y-auto px-2.5 pt-5 pb-3 space-y-5">
+        {/* Projects */}
         <div className="space-y-1">
           {!compact ? (
-            <div className="px-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+            <div className="px-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
               <span className="inline-flex items-center gap-1.5">
                 <FolderKanban className="w-3.5 h-3.5" />
                 {tr("项目空间", "Projects")}
                 {activeMissionsCount > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full bg-[var(--active-soft)] text-[var(--active)] text-[9.5px] normal-case font-medium">
-                    {activeMissionsCount} {tr("托管中", "auto")}
+                  <span className="px-1.5 py-0.2 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[9.5px] normal-case font-semibold">
+                    {activeMissionsCount} {tr("推进中", "live")}
                   </span>
                 )}
               </span>
@@ -249,7 +244,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   closeMobile();
                 }}
                 title={tr("新建项目空间", "New project")}
-                className="p-1 rounded-md hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)] hover:text-[var(--accent)] transition"
+                className="p-1 rounded-md hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -260,7 +255,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => setNewGroupOpen(true)}
                 title={tr("新建项目空间", "New project")}
-                className="w-9 h-9 rounded-xl text-[var(--ink-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] flex items-center justify-center"
+                className="w-9 h-9 rounded-xl text-[var(--ink-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)] flex items-center justify-center"
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -282,9 +277,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   closeMobile();
                 }}
                 title={ch.name}
-                className={`w-full h-9 ${compact ? "justify-center px-0" : "px-2.5 justify-between"} rounded-xl flex items-center gap-2 text-[13px] transition-colors relative ${
+                className={`w-full h-9 ${compact ? "justify-center px-0" : "px-2.5 justify-between"} rounded-xl flex items-center gap-2 text-[13px] transition-all relative ${
                   selected
-                    ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold border border-[var(--border)] shadow-xs"
+                    ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold border border-[var(--border)] shadow-[var(--shadow-xs)]"
                     : "text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)] border border-transparent"
                 }`}
               >
@@ -292,12 +287,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <span
                     className={`w-2 h-2 rounded-full shrink-0 ${
                       isBusy
-                        ? "bg-[var(--active)] animate-pulse"
+                        ? "bg-[var(--accent)] animate-pulse"
                         : pendingCp > 0
-                        ? "bg-[var(--warn)]"
+                        ? "bg-[var(--brand)]"
                         : selected
-                        ? "bg-[var(--accent)]"
-                        : "bg-[var(--border-strong)]"
+                        ? "bg-[var(--ink-primary)]"
+                        : "bg-[var(--ink-muted)] opacity-45"
                     }`}
                   />
                   {!compact && <span className="truncate">{ch.name}</span>}
@@ -305,15 +300,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 {!compact && (pendingCp > 0 || unread > 0) && (
                   <span className="flex items-center gap-1 shrink-0">
                     {pendingCp > 0 && (
-                      <span
-                        title={tr(`${pendingCp} 项待拍板`, `${pendingCp} pending sign-off`)}
-                        className="px-1.5 py-0.2 rounded-full bg-[var(--warn-soft)] text-[var(--warn)] text-[10px] font-semibold tabular-nums"
-                      >
+                      <span className="px-1.5 py-0.2 rounded-full bg-[var(--brand-soft)] text-[var(--brand)] text-[10px] font-bold tabular-nums">
                         {pendingCp}
                       </span>
                     )}
                     {unread > 0 && (
-                      <span className="px-1.5 py-0.2 rounded-full bg-[var(--accent)] text-white text-[10px] font-semibold tabular-nums">
+                      <span className="px-1.5 py-0.2 rounded-full bg-[var(--cta-bg)] text-[var(--cta-ink)] text-[10px] font-bold tabular-nums">
                         {unread}
                       </span>
                     )}
@@ -359,10 +351,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </div>
 
-        {/* Direct 1-on-1 Chat Section */}
+        {/* Direct 1-on-1 Chat */}
         <div className="space-y-1">
           {!compact && (
-            <div className="px-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+            <div className="px-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
               <span className="inline-flex items-center gap-1.5">
                 <MessageCircle className="w-3.5 h-3.5" />
                 {tr("成员私聊", "Direct Chat")}
@@ -384,9 +376,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   closeMobile();
                 }}
                 title={`${ag.name} · ${ag.role_title}`}
-                className={`w-full h-8.5 py-1 ${compact ? "justify-center px-0" : "px-2 justify-between"} rounded-xl flex items-center gap-2 text-[12.5px] transition-colors ${
+                className={`w-full py-1.5 ${compact ? "justify-center px-0" : "px-2 justify-between"} rounded-xl flex items-center gap-2 text-[12.5px] transition-all ${
                   selected
-                    ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold border border-[var(--border)] shadow-xs"
+                    ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold border border-[var(--border)] shadow-[var(--shadow-xs)]"
                     : "text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)] border border-transparent"
                 }`}
               >
@@ -396,9 +388,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </span>
                 {!compact && (
                   <span className="flex items-center gap-1 shrink-0">
-                    {busy && <span className="w-1.5 h-1.5 rounded-full bg-[var(--active)] animate-pulse" />}
+                    {busy && <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse" />}
                     {unread > 0 && (
-                      <span className="px-1.5 py-0.2 rounded-full bg-[var(--accent)] text-white text-[10px] font-semibold">
+                      <span className="px-1.5 py-0.2 rounded-full bg-[var(--cta-bg)] text-[var(--cta-ink)] text-[10px] font-bold">
                         {unread}
                       </span>
                     )}
@@ -410,56 +402,56 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </div>
 
-      {/* Bottom Studio Controls: Simple/Pro Mode + Theme + Locale */}
-      <div className="p-2.5 border-t border-[var(--border)] space-y-2 shrink-0">
+      {/* Bottom Precision Control Dock */}
+      <div className="p-3 space-y-2 shrink-0">
         {!compact ? (
           <>
             <div
               data-testid="exp-mode-toggle"
-              className="grid grid-cols-2 p-0.5 rounded-xl bg-[var(--bg-inset)] border border-[var(--border)] text-[11.5px]"
+              className="grid grid-cols-2 p-1 rounded-xl bg-[var(--bg-hover)] border border-[var(--border)] text-[11.5px]"
             >
               <button
                 type="button"
                 data-testid="mode-simple-btn"
                 onClick={() => setExpMode("simple")}
-                className={`h-7 rounded-lg font-medium inline-flex items-center justify-center gap-1 transition-all ${
+                className={`h-7 rounded-lg font-semibold inline-flex items-center justify-center gap-1 transition-all ${
                   !isPro
-                    ? "bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs"
+                    ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-xs)]"
                     : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                 }`}
               >
-                <Leaf className="w-3 h-3" />
+                <Leaf className={`w-3 h-3 ${!isPro ? "text-[var(--accent)]" : ""}`} />
                 {tr("简洁", "Simple")}
               </button>
               <button
                 type="button"
                 data-testid="mode-pro-btn"
                 onClick={() => setExpMode("pro")}
-                className={`h-7 rounded-lg font-medium inline-flex items-center justify-center gap-1 transition-all ${
+                className={`h-7 rounded-lg font-semibold inline-flex items-center justify-center gap-1 transition-all ${
                   isPro
-                    ? "bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs"
+                    ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-xs)]"
                     : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                 }`}
               >
-                <Zap className="w-3 h-3" />
+                <Zap className={`w-3 h-3 ${isPro ? "text-[var(--brand)]" : ""}`} />
                 {tr("专业", "Pro")}
               </button>
             </div>
-            <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 data-testid="theme-toggle"
                 onClick={toggleTheme}
-                className="flex-1 h-8 px-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--border-strong)] text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center justify-center gap-1.5 transition"
+                className="flex-1 h-8 px-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--border-strong)] shadow-[var(--shadow-xs)] text-[11.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center justify-center gap-1.5 transition"
               >
                 {isDark ? <Sun className="w-3.5 h-3.5 text-[var(--warn)]" /> : <Moon className="w-3.5 h-3.5" />}
-                <span>{isDark ? tr("晨光", "Light") : tr("深夜", "Dark")}</span>
+                <span>{isDark ? tr("瓷白浅色", "Light") : tr("曜石深色", "Dark")}</span>
               </button>
               <button
                 type="button"
                 data-testid="lang-toggle"
                 onClick={toggleLocale}
-                className="h-8 px-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--border-strong)] text-[11.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1 transition"
+                className="h-8 px-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] hover:border-[var(--border-strong)] shadow-[var(--shadow-xs)] text-[11.5px] font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1 transition"
               >
                 <Languages className="w-3.5 h-3.5" />
                 <span>{locale === "zh" ? "EN" : "中"}</span>
@@ -487,7 +479,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={toggleTheme}
-              title={isDark ? tr("切换晨光模式", "Light theme") : tr("切换深夜模式", "Dark theme")}
+              title={isDark ? tr("切换浅色", "Light") : tr("切换深色", "Dark")}
               className="w-9 h-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--ink-secondary)] flex items-center justify-center"
             >
               {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -499,29 +491,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
-      {/* Desktop Collapsible Sidebar */}
+    <div className="h-screen w-screen overflow-hidden flex bg-[var(--bg-shell)] text-[var(--ink-primary)]">
+      {/* Desktop Sidebar */}
       <aside
         className={`hidden lg:block shrink-0 transition-[width] duration-200 ${
-          collapsed ? "w-[68px]" : "w-[244px]"
+          collapsed ? "w-[68px]" : "w-[248px]"
         }`}
       >
         {renderSidebarInner(collapsed)}
       </aside>
 
-      {/* Mobile / Narrow Split-Pane Drawer */}
+      {/* Split-Pane / Mobile Drawer */}
       {mobileOpen && (
         <div
           onClick={(e) => {
             if (e.target === e.currentTarget) setMobileOpen(false);
           }}
-          className="fixed inset-0 z-50 lg:hidden bg-black/40 backdrop-blur-[1px] flex"
+          className="fixed inset-0 z-50 lg:hidden bg-slate-950/45 backdrop-blur-[2px] flex"
         >
-          <div className="w-[260px] h-full shadow-2xl relative">
+          <div className="w-[264px] h-full shadow-2xl relative">
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
-              className="absolute top-3.5 right-3 z-10 p-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--ink-secondary)]"
+              className="absolute top-3.5 right-3 z-10 p-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--ink-secondary)]"
             >
               <X className="w-4 h-4" />
             </button>
@@ -530,35 +522,37 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* Main Content Stage */}
-      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        {/* Compact Mobile / Split-Pane Top Bar (visible < lg) */}
-        <div className="lg:hidden h-12 px-3 border-b border-[var(--border)] bg-[var(--bg-sidebar)] flex items-center justify-between gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setMobileOpen(true)}
-            className="p-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--ink-primary)]"
-          >
-            <Menu className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={goHome}
-            className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-[var(--ink-primary)]"
-          >
-            <Compass className="w-4 h-4 text-[var(--accent)]" />
-            <span>AI Company Hub</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setCommandPaletteOpen(true)}
-            className="p-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--ink-secondary)]"
-          >
-            <Search className="w-4 h-4" />
-          </button>
-        </div>
+      {/* Floating Framed Studio Canvas */}
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden lg:p-2 lg:pl-0">
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[var(--bg-canvas)] lg:rounded-[20px] lg:border lg:border-[var(--border)] lg:shadow-[var(--shadow-card)]">
+          {/* Compact Top Bar for < lg Split-Pane / Mobile */}
+          <div className="lg:hidden h-12 px-3.5 border-b border-[var(--border)] bg-[var(--bg-surface)] flex items-center justify-between gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="p-1.5 rounded-lg bg-[var(--bg-inset)] border border-[var(--border)] text-[var(--ink-primary)]"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={goHome}
+              className="inline-flex items-center gap-1.5 text-[13.5px] font-bold tracking-[-0.02em] text-[var(--ink-primary)]"
+            >
+              <Compass className="w-4 h-4 text-[var(--accent)]" />
+              <span>AI Company Hub</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              className="p-1.5 rounded-lg bg-[var(--bg-inset)] border border-[var(--border)] text-[var(--ink-secondary)]"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+          </div>
 
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">{children}</div>
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">{children}</div>
+        </div>
       </div>
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />

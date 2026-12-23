@@ -452,8 +452,7 @@ export function DiscussTab({ channel }: { channel: Channel }) {
               >
                 {isUser ? (
                   <div
-                    className="w-8 h-8 rounded-full shrink-0 flex items-center justify-center text-[11px] font-semibold text-white mt-0.5"
-                    style={{ backgroundColor: "var(--accent)" }}
+                    className="w-8 h-8 rounded-full shrink-0 flex items-center justify-center text-[11px] font-bold shadow-[var(--shadow-xs)] mt-0.5 bg-[var(--cta-bg)] text-[var(--cta-ink)]"
                   >
                     {tr("我", "Me")}
                   </div>
@@ -492,7 +491,7 @@ export function DiscussTab({ channel }: { channel: Channel }) {
                   <div
                     className={`group relative rounded-2xl px-4 py-2.5 ${
                       isUser
-                        ? "bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--ink-primary)] rounded-tr-sm"
+                        ? "bg-[var(--cta-bg)] text-[var(--cta-ink)] rounded-tr-sm shadow-[var(--shadow-card)] studio-prose-inverse"
                         : "bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--ink-primary)] rounded-tl-sm shadow-[var(--shadow-card)]"
                     }`}
                   >
@@ -642,8 +641,8 @@ export function DiscussTab({ channel }: { channel: Channel }) {
         </button>
       )}
 
-      {/* Adaptive Composer */}
-      <div className="px-4 sm:px-8 py-3 border-t border-[var(--border)] bg-[var(--bg-surface)] shrink-0">
+      {/* Floating Sculpted Composer */}
+      <div className="px-4 sm:px-8 pb-4 pt-2 bg-[var(--bg-canvas)] shrink-0">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -725,7 +724,7 @@ export function DiscussTab({ channel }: { channel: Channel }) {
             </div>
           )}
 
-          <div className="rounded-2xl bg-[var(--bg-inset)] border border-[var(--border)] focus-within:border-[var(--accent)] focus-within:bg-[var(--bg-elevated)] transition-colors p-2 space-y-2">
+          <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-[var(--shadow-card)] focus-within:border-[var(--accent)] transition-all p-2.5 space-y-2">
             <textarea
               ref={textareaRef}
               rows={2}

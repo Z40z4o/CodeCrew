@@ -5,29 +5,31 @@ import { X } from "lucide-react";
 import type { StudioToast } from "../context/AppDataContext";
 
 export const STUDIO_AVATAR_COLORS = [
-  "#C85A32",
-  "#2F6F5E",
-  "#3B5BDB",
-  "#B86E00",
-  "#7A4BA0",
-  "#0F766E",
-  "#B83B5E",
-  "#475569",
+  "#0D9488",
+  "#E15A39",
+  "#2563EB",
+  "#7C3AED",
+  "#D97706",
+  "#059669",
+  "#DB2777",
+  "#334155",
 ];
 
 export const STUDIO_EMOJI_PRESETS = ["🧭", "🤖", "🧠", "💻", "🔍", "🎨", "📋", "🚀", "🛡️", "⚡"];
 
-/* ---------- Button ---------- */
-type BtnVariant = "primary" | "secondary" | "ghost" | "danger" | "soft";
+/* ---------- Hardware-Grade Sculpted Button ---------- */
+type BtnVariant = "primary" | "accent" | "secondary" | "ghost" | "danger" | "soft";
 type BtnSize = "xs" | "sm" | "md" | "lg";
 
 const BTN_VARIANTS: Record<BtnVariant, string> = {
   primary:
-    "bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white shadow-xs border border-transparent",
+    "bg-[var(--cta-bg)] hover:bg-[var(--cta-hover)] text-[var(--cta-ink)] border border-transparent shadow-[var(--shadow-cta)] active:scale-[0.985]",
+  accent:
+    "bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white border border-transparent shadow-xs active:scale-[0.985]",
   secondary:
-    "bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--ink-primary)] border border-[var(--border)]",
+    "bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--ink-primary)] border border-[var(--border-strong)] shadow-[var(--shadow-xs)] active:scale-[0.99]",
   soft:
-    "bg-[var(--accent-soft)] hover:bg-[var(--accent)] hover:text-white text-[var(--accent)] border border-[var(--accent-border)]",
+    "bg-[var(--accent-soft)] hover:bg-[var(--accent)] hover:text-white text-[var(--accent)] border border-[var(--accent-border)] active:scale-[0.99]",
   ghost:
     "bg-transparent hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] border border-transparent",
   danger:
@@ -36,7 +38,7 @@ const BTN_VARIANTS: Record<BtnVariant, string> = {
 
 const BTN_SIZES: Record<BtnSize, string> = {
   xs: "h-7 px-2.5 text-[11.5px] rounded-lg gap-1",
-  sm: "h-8 px-3 text-[12.5px] rounded-lg gap-1.5",
+  sm: "h-8 px-3 text-[12.5px] rounded-xl gap-1.5",
   md: "h-9 px-4 text-[13px] rounded-xl gap-1.5",
   lg: "h-10 px-5 text-[13.5px] rounded-xl gap-2",
 };
@@ -54,18 +56,19 @@ export function Button({
   return (
     <button
       type={type}
-      className={`inline-flex items-center justify-center font-medium transition-colors duration-150 disabled:opacity-45 disabled:pointer-events-none whitespace-nowrap shrink-0 ${BTN_VARIANTS[variant]} ${BTN_SIZES[size]} ${className}`}
+      className={`inline-flex items-center justify-center font-medium transition-all duration-150 disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap shrink-0 ${BTN_VARIANTS[variant]} ${BTN_SIZES[size]} ${className}`}
       {...rest}
     />
   );
 }
 
-/* ---------- Badge ---------- */
-export type BadgeTone = "neutral" | "accent" | "active" | "warn" | "success" | "danger";
+/* ---------- Crisp Pill Badge ---------- */
+export type BadgeTone = "neutral" | "accent" | "brand" | "active" | "warn" | "success" | "danger";
 
 const BADGE_TONES: Record<BadgeTone, string> = {
   neutral: "bg-[var(--bg-inset)] text-[var(--ink-secondary)] border-[var(--border)]",
   accent: "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent-border)]",
+  brand: "bg-[var(--brand-soft)] text-[var(--brand)] border-[var(--brand-border)]",
   active: "bg-[var(--active-soft)] text-[var(--active)] border-[var(--active-border)]",
   warn: "bg-[var(--warn-soft)] text-[var(--warn)] border-[var(--warn-border)]",
   success: "bg-[var(--success-soft)] text-[var(--success)] border-[var(--success-border)]",
@@ -90,7 +93,7 @@ export function Badge({
   );
 }
 
-/* ---------- Card ---------- */
+/* ---------- Elevated Porcelain Card ---------- */
 export function Card({
   className = "",
   children,
@@ -102,6 +105,52 @@ export function Card({
       {...rest}
     >
       {children}
+    </div>
+  );
+}
+
+/* ---------- SVG Circular Progress Ring ---------- */
+export function ProgressRing({
+  value,
+  size = 54,
+  stroke = 5,
+  color = "var(--accent)",
+  trackColor = "var(--border-strong)",
+  label,
+}: {
+  value: number;
+  size?: number;
+  stroke?: number;
+  color?: string;
+  trackColor?: string;
+  label?: React.ReactNode;
+}) {
+  const pct = Math.max(0, Math.min(100, value));
+  const r = (size - stroke) / 2;
+  const circ = 2 * Math.PI * r;
+  const offset = circ - (pct / 100) * circ;
+  return (
+    <div className="relative inline-flex items-center justify-center shrink-0" style={{ width: size, height: size }}>
+      <svg width={size} height={size} className="-rotate-90">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={trackColor} strokeWidth={stroke} />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke={color}
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={circ}
+          strokeDashoffset={offset}
+          style={{ transition: "stroke-dashoffset 450ms cubic-bezier(0.16, 1, 0.3, 1)" }}
+        />
+      </svg>
+      {label !== undefined && (
+        <div className="absolute inset-0 flex items-center justify-center text-[11px] font-bold font-mono tabular-nums text-[var(--ink-primary)]">
+          {label}
+        </div>
+      )}
     </div>
   );
 }
@@ -128,6 +177,7 @@ export function StudioAvatar({
   className = "",
   title,
   ring = false,
+  onlineDot = false,
 }: {
   entity?: AvatarEntity | null;
   fallbackName?: string;
@@ -135,9 +185,10 @@ export function StudioAvatar({
   className?: string;
   title?: string;
   ring?: boolean;
+  onlineDot?: boolean;
 }) {
   const name = entity?.name || fallbackName;
-  const color = entity?.avatar_color || "#C85A32";
+  const color = entity?.avatar_color || "#0D9488";
   const url = (entity?.avatar_url || "").trim();
   const sz = AVATAR_SIZES[size];
   const ringCls = ring ? "ring-2 ring-[var(--bg-surface)]" : "";
@@ -146,22 +197,20 @@ export function StudioAvatar({
     url.startsWith("/") || url.startsWith("http://") || url.startsWith("https://") || url.startsWith("data:");
   const isEmoji = url.startsWith("emoji:");
 
-  if (isImg) {
-    return (
-      <img
-        src={url}
-        alt={name}
-        title={title}
-        className={`${sz} rounded-full object-cover shrink-0 bg-[var(--bg-inset)] ${ringCls} ${className}`}
-      />
-    );
-  }
-
-  return (
+  const inner = isImg ? (
+    <img
+      src={url}
+      alt={name}
+      title={title}
+      className={`${sz} rounded-full object-cover shrink-0 bg-[var(--bg-inset)] ${ringCls} ${className}`}
+    />
+  ) : (
     <div
       title={title}
-      className={`${sz} rounded-full shrink-0 flex items-center justify-center font-semibold text-white select-none ${ringCls} ${className}`}
-      style={{ backgroundColor: color }}
+      className={`${sz} rounded-full shrink-0 flex items-center justify-center font-semibold text-white select-none shadow-xs ${ringCls} ${className}`}
+      style={{
+        background: `linear-gradient(145deg, ${color}, ${color}dd)`,
+      }}
     >
       {isEmoji ? (
         <span
@@ -174,6 +223,14 @@ export function StudioAvatar({
         name.slice(0, size === "xs" ? 1 : 2)
       )}
     </div>
+  );
+
+  if (!onlineDot) return inner;
+  return (
+    <span className="relative inline-flex shrink-0">
+      {inner}
+      <span className="w-2.5 h-2.5 rounded-full bg-[var(--success)] ring-2 ring-[var(--bg-surface)] absolute -bottom-0.5 -right-0.5" />
+    </span>
   );
 }
 
@@ -217,16 +274,16 @@ export function Modal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className={`fixed inset-0 ${zIndex} bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4 animate-studio-in`}
+      className={`fixed inset-0 ${zIndex} bg-slate-950/50 backdrop-blur-[4px] flex items-center justify-center p-4 animate-studio-in`}
     >
       <div
-        className={`w-full ${maxWidth} max-h-[90vh] flex flex-col rounded-2xl bg-[var(--bg-surface)] border border-[var(--border)] shadow-[var(--shadow-float)] overflow-hidden`}
+        className={`w-full ${maxWidth} max-h-[90vh] flex flex-col rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-[var(--shadow-float)] overflow-hidden`}
       >
         {(title || subtitle) && (
           <div className="px-5 py-4 border-b border-[var(--border)] flex items-start justify-between gap-3 shrink-0">
             <div className="min-w-0">
               {title && (
-                <h3 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--ink-primary)] flex items-center gap-2">
+                <h3 className="text-[16px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)] flex items-center gap-2">
                   {title}
                 </h3>
               )}
@@ -257,7 +314,7 @@ export function Drawer({
   onClose,
   title,
   subtitle,
-  width = "w-full max-w-[460px]",
+  width = "w-full max-w-[480px]",
   testId,
   children,
 }: {
@@ -289,14 +346,14 @@ export function Drawer({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-40 bg-black/30 backdrop-blur-[1px] flex justify-end"
+      className="fixed inset-0 z-40 bg-slate-950/35 backdrop-blur-[2px] flex justify-end"
     >
       <div
-        className={`${width} h-full bg-[var(--bg-surface)] border-l border-[var(--border)] shadow-[var(--shadow-float)] flex flex-col animate-drawer-in`}
+        className={`${width} h-full bg-[var(--bg-surface)] border-l border-[var(--border-strong)] shadow-[var(--shadow-float)] flex flex-col animate-drawer-in`}
       >
         <div className="px-5 py-4 border-b border-[var(--border)] flex items-start justify-between gap-3 shrink-0">
           <div className="min-w-0">
-            <h3 className="text-[15px] font-semibold text-[var(--ink-primary)] flex items-center gap-2">
+            <h3 className="text-[15.5px] font-semibold tracking-[-0.015em] text-[var(--ink-primary)] flex items-center gap-2">
               {title}
             </h3>
             {subtitle && (
@@ -331,11 +388,13 @@ export function EmptyState({
 }) {
   return (
     <div className="flex flex-col items-center justify-center text-center py-12 px-6 max-w-md mx-auto space-y-3">
-      <div className="w-12 h-12 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center">
+      <div className="w-12 h-12 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] flex items-center justify-center">
         {icon}
       </div>
       <div className="space-y-1">
-        <div className="text-[15px] font-semibold text-[var(--ink-primary)]">{title}</div>
+        <div className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--ink-primary)]">
+          {title}
+        </div>
         {description && (
           <p className="text-[12.5px] text-[var(--ink-secondary)] leading-relaxed">{description}</p>
         )}
@@ -370,10 +429,10 @@ export function ToastStack({
 }) {
   if (toasts.length === 0) return null;
   const toneCls: Record<StudioToast["tone"], string> = {
-    info: "bg-[var(--bg-elevated)] border-[var(--border-strong)] text-[var(--ink-primary)]",
-    success: "bg-[var(--success-soft)] border-[var(--success-border)] text-[var(--success)]",
-    warn: "bg-[var(--warn-soft)] border-[var(--warn-border)] text-[var(--warn)]",
-    danger: "bg-[var(--danger-soft)] border-[var(--danger-border)] text-[var(--danger)]",
+    info: "bg-[var(--cta-bg)] border-transparent text-[var(--cta-ink)]",
+    success: "bg-[var(--bg-surface)] border-[var(--success-border)] text-[var(--success)]",
+    warn: "bg-[var(--bg-surface)] border-[var(--warn-border)] text-[var(--warn)]",
+    danger: "bg-[var(--bg-surface)] border-[var(--danger-border)] text-[var(--danger)]",
   };
   return (
     <div className="fixed bottom-5 right-5 z-[80] flex flex-col gap-2 max-w-sm pointer-events-none">
@@ -381,7 +440,7 @@ export function ToastStack({
         <div
           key={t.id}
           data-testid="studio-toast"
-          className={`pointer-events-auto px-3.5 py-2.5 rounded-xl border shadow-[var(--shadow-float)] text-[12.5px] font-medium flex items-center justify-between gap-3 animate-studio-in ${toneCls[t.tone]}`}
+          className={`pointer-events-auto px-4 py-2.5 rounded-xl border shadow-[var(--shadow-float)] text-[12.5px] font-medium flex items-center justify-between gap-3 animate-studio-in ${toneCls[t.tone]}`}
         >
           <span className="leading-snug">{t.text}</span>
           <button
@@ -397,12 +456,12 @@ export function ToastStack({
   );
 }
 
-/* ---------- Shared Input Class Helpers ---------- */
+/* ---------- Crisp Form Input Primitives ---------- */
 export const studioInputCls =
-  "w-full h-9 px-3 rounded-xl bg-[var(--bg-inset)] border border-[var(--border)] focus:border-[var(--accent)] focus:bg-[var(--bg-elevated)] text-[13px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] outline-none transition-colors";
+  "w-full h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] text-[13px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] outline-none transition-all";
 
 export const studioSelectCls =
-  "w-full h-9 px-2.5 rounded-xl bg-[var(--bg-inset)] border border-[var(--border)] focus:border-[var(--accent)] focus:bg-[var(--bg-elevated)] text-[12.5px] text-[var(--ink-primary)] outline-none transition-colors cursor-pointer";
+  "w-full h-9 px-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] text-[12.5px] text-[var(--ink-primary)] outline-none transition-all cursor-pointer";
 
 export const studioTextareaCls =
-  "w-full p-3 rounded-xl bg-[var(--bg-inset)] border border-[var(--border)] focus:border-[var(--accent)] focus:bg-[var(--bg-elevated)] text-[13px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] outline-none transition-colors leading-relaxed";
+  "w-full p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] text-[13px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] outline-none transition-all leading-relaxed";

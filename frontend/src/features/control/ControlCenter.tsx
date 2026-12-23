@@ -37,6 +37,7 @@ import {
   Badge,
   Button,
   Card,
+  ProgressRing,
   studioInputCls,
   studioSelectCls,
 } from "../../ui/primitives";
@@ -166,24 +167,37 @@ function CostsTab() {
           </div>
         </div>
 
-        <div className="space-y-1.5">
-          <div className="flex justify-between text-[12px] font-mono tabular-nums">
-            <span className="text-[var(--ink-secondary)]">
-              {tr("今日已用", "Used today")}: <strong className="text-[var(--ink-primary)]">{todayUsed.toLocaleString()}</strong>
-            </span>
-            <span className="text-[var(--ink-muted)]">
-              {budgetPct}% / {dailyBudget.toLocaleString()} tok
-            </span>
-          </div>
-          <div className="w-full h-2.5 rounded-full bg-[var(--bg-inset)] overflow-hidden">
-            <div
-              className="h-full rounded-full transition-all"
-              style={{
-                width: `${budgetPct}%`,
-                backgroundColor:
-                  budgetPct >= 90 ? "var(--danger)" : budgetPct >= 70 ? "var(--warn)" : "var(--accent)",
-              }}
-            />
+        <div className="flex flex-wrap items-center gap-5 p-4 rounded-2xl bg-[var(--bg-inset)] border border-[var(--border)]">
+          <ProgressRing
+            value={budgetPct}
+            size={76}
+            stroke={7}
+            color={budgetPct >= 90 ? "var(--danger)" : budgetPct >= 70 ? "var(--warn)" : "var(--accent)"}
+            label={`${budgetPct}%`}
+          />
+          <div className="flex-1 min-w-[200px] space-y-1.5">
+            <div className="flex justify-between text-[12.5px] font-mono tabular-nums">
+              <span className="text-[var(--ink-secondary)]">
+                {tr("今日净消耗", "Today Net")}:{" "}
+                <strong className="text-[var(--ink-primary)] text-[15px]">{todayUsed.toLocaleString()}</strong>
+              </span>
+              <span className="text-[var(--ink-muted)]">
+                {tr("预算上限", "Daily Cap")} {dailyBudget.toLocaleString()} tok
+              </span>
+            </div>
+            <div className="w-full h-2.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border)] overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all"
+                style={{
+                  width: `${budgetPct}%`,
+                  backgroundColor:
+                    budgetPct >= 90 ? "var(--danger)" : budgetPct >= 70 ? "var(--warn)" : "var(--accent)",
+                }}
+              />
+            </div>
+            <div className="text-[11.5px] text-[var(--ink-muted)]">
+              {tr(`缓存累计帮你省下 ${totalCache.toLocaleString()} tokens（命中率 ${cachePct}%）`, `Saved ${totalCache.toLocaleString()} tokens via cache (${cachePct}% hit rate)`)}
+            </div>
           </div>
         </div>
 
@@ -699,60 +713,92 @@ function PreferencesTab() {
         </div>
       </Card>
 
-      {/* Visual Theme */}
-      <Card className="p-5 space-y-3">
+      {/* Visual Theme with Live Mini-Preview Thumbnails */}
+      <Card className="p-5 space-y-3.5">
         <h2 className="text-[15.5px] font-semibold text-[var(--ink-primary)]">
           {tr("外观主题", "Studio Appearance")}
         </h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           <button
             type="button"
             onClick={() => setTheme("light")}
-            className={`p-4 rounded-2xl border text-left transition flex items-center justify-between gap-3 ${
+            className={`p-4 rounded-2xl border text-left transition-all space-y-3 ${
               theme === "light"
-                ? "bg-[var(--accent-soft)] border-[var(--accent)]"
-                : "bg-[var(--bg-inset)] border-[var(--border)]"
+                ? "bg-[var(--accent-soft)] border-[var(--accent)] shadow-[var(--shadow-xs)]"
+                : "bg-[var(--bg-inset)] border-[var(--border)] hover:border-[var(--border-strong)]"
             }`}
           >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#F6F4EF] border border-[#E5DFD3] flex items-center justify-center">
-                <Sun className="w-5 h-5 text-[#C85A32]" />
+            {/* Mini UI Mockup Thumbnail — Porcelain Light */}
+            <div className="h-20 rounded-xl bg-[#ECEEF2] border border-slate-900/10 p-2 flex gap-2 overflow-hidden">
+              <div className="w-10 rounded-lg bg-[#F1F2F5] space-y-1.5 p-1">
+                <div className="h-2.5 w-2.5 rounded bg-[#111318]" />
+                <div className="h-1.5 w-full rounded bg-slate-300" />
+                <div className="h-1.5 w-4/5 rounded bg-slate-300" />
               </div>
-              <div>
-                <div className="font-semibold text-[13.5px] text-[var(--ink-primary)]">
-                  {tr("晨光工作室（浅色）", "Sunlit Studio (Light)")}
-                </div>
-                <div className="text-[12px] text-[var(--ink-secondary)]">
-                  {tr("温润暖纸质感，久看不累眼", "Warm alabaster paper, gentle contrast")}
+              <div className="flex-1 rounded-lg bg-white border border-slate-900/10 p-2 space-y-1.5 shadow-xs">
+                <div className="h-2 w-1/2 rounded bg-[#0F172A]" />
+                <div className="h-1.5 w-3/4 rounded bg-slate-200" />
+                <div className="flex gap-1.5 pt-1">
+                  <div className="h-3.5 w-12 rounded-full bg-[#111318]" />
+                  <div className="h-3.5 w-10 rounded-full bg-[#E6F7F5]" />
                 </div>
               </div>
             </div>
-            {theme === "light" && <CheckCircle2 className="w-4 h-4 text-[var(--accent)]" />}
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Sun className="w-4 h-4 text-[#0D9488]" />
+                <div>
+                  <div className="font-semibold text-[13.5px] text-[var(--ink-primary)]">
+                    {tr("瓷白精工（浅色）", "Porcelain Studio (Light)")}
+                  </div>
+                  <div className="text-[11.5px] text-[var(--ink-secondary)]">
+                    {tr("高对比纯净纯白浮层 + 曜石主钮", "Crisp white cards & obsidian ink")}
+                  </div>
+                </div>
+              </div>
+              {theme === "light" && <CheckCircle2 className="w-4.5 h-4.5 text-[var(--accent)]" />}
+            </div>
           </button>
 
           <button
             type="button"
             onClick={() => setTheme("dark")}
-            className={`p-4 rounded-2xl border text-left transition flex items-center justify-between gap-3 ${
+            className={`p-4 rounded-2xl border text-left transition-all space-y-3 ${
               theme === "dark"
-                ? "bg-[var(--accent-soft)] border-[var(--accent)]"
-                : "bg-[var(--bg-inset)] border-[var(--border)]"
+                ? "bg-[var(--accent-soft)] border-[var(--accent)] shadow-[var(--shadow-xs)]"
+                : "bg-[var(--bg-inset)] border-[var(--border)] hover:border-[var(--border-strong)]"
             }`}
           >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#141311] border border-[#322E27] flex items-center justify-center">
-                <Moon className="w-5 h-5 text-[#E0734B]" />
+            {/* Mini UI Mockup Thumbnail — Obsidian Dark */}
+            <div className="h-20 rounded-xl bg-[#07080B] border border-white/10 p-2 flex gap-2 overflow-hidden">
+              <div className="w-10 rounded-lg bg-[#090B0E] space-y-1.5 p-1">
+                <div className="h-2.5 w-2.5 rounded bg-[#F8FAFC]" />
+                <div className="h-1.5 w-full rounded bg-slate-700" />
+                <div className="h-1.5 w-4/5 rounded bg-slate-800" />
               </div>
-              <div>
-                <div className="font-semibold text-[13.5px] text-[var(--ink-primary)]">
-                  {tr("深夜书房（深色）", "Midnight Desk (Dark)")}
-                </div>
-                <div className="text-[12px] text-[var(--ink-secondary)]">
-                  {tr("深暖炭石色调，夜间专注无眩光", "Warm obsidian palette for night focus")}
+              <div className="flex-1 rounded-lg bg-[#14171F] border border-white/10 p-2 space-y-1.5">
+                <div className="h-2 w-1/2 rounded bg-[#F8FAFC]" />
+                <div className="h-1.5 w-3/4 rounded bg-slate-700" />
+                <div className="flex gap-1.5 pt-1">
+                  <div className="h-3.5 w-12 rounded-full bg-[#F8FAFC]" />
+                  <div className="h-3.5 w-10 rounded-full bg-[#2DD4BF]/25" />
                 </div>
               </div>
             </div>
-            {theme === "dark" && <CheckCircle2 className="w-4 h-4 text-[var(--accent)]" />}
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Moon className="w-4 h-4 text-[#2DD4BF]" />
+                <div>
+                  <div className="font-semibold text-[13.5px] text-[var(--ink-primary)]">
+                    {tr("曜石深空（深色）", "Obsidian Carbon (Dark)")}
+                  </div>
+                  <div className="text-[11.5px] text-[var(--ink-secondary)]">
+                    {tr("碳黑玻璃层次 + 翡翠微光焦点", "Deep obsidian glass & luminous jade")}
+                  </div>
+                </div>
+              </div>
+              {theme === "dark" && <CheckCircle2 className="w-4.5 h-4.5 text-[var(--accent)]" />}
+            </div>
           </button>
         </div>
       </Card>

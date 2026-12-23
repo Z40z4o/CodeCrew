@@ -247,13 +247,16 @@ function ManagerBotsSection() {
             <Card
               key={mb.id}
               data-testid={`mgr-card-${mb.id}`}
-              className="p-4 flex flex-col justify-between gap-4 hover:border-[var(--accent-border)] transition-colors"
+              className="overflow-hidden flex flex-col justify-between hover:border-[var(--border-strong)] hover:-translate-y-0.5 transition-all"
             >
+              <div className="h-1 w-full" style={{ backgroundColor: mb.avatar_color || "#0D9488" }} />
+              <div className="p-4 flex-1 flex flex-col justify-between gap-4">
               <div className="space-y-3">
                 <div className="flex items-start gap-3">
                   <StudioAvatar
                     entity={{ name: mb.name, avatar_color: mb.avatar_color, avatar_url: mb.avatar_url }}
                     size="lg"
+                    onlineDot
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1.5">
@@ -323,6 +326,7 @@ function ManagerBotsSection() {
                 >
                   {tr("配置", "Edit")}
                 </Button>
+              </div>
               </div>
             </Card>
           );
@@ -967,7 +971,7 @@ export function NewManagerBotModal() {
         "Configure management persona, bound team & guardrails once — assign goals in 1 click."
       )}
     >
-      <form onSubmit={handleSubmit} className="p-5 space-y-4">
+      <form onSubmit={handleSubmit} className="p-4 space-y-3">
         <div className="space-y-1.5">
           <div className="text-[11.5px] font-medium text-[var(--ink-secondary)] inline-flex items-center gap-1">
             <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -1350,10 +1354,12 @@ function SpecialistsSection() {
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {agents.map((ag) => (
-          <Card key={ag.id} className="p-4 flex flex-col justify-between gap-3.5">
+          <Card key={ag.id} className="overflow-hidden flex flex-col justify-between hover:border-[var(--border-strong)] hover:-translate-y-0.5 transition-all">
+            <div className="h-1 w-full" style={{ backgroundColor: ag.avatar_color || "#0D9488" }} />
+            <div className="p-4 flex-1 flex flex-col justify-between gap-3.5">
             <div className="space-y-2.5">
               <div className="flex items-start gap-3">
-                <StudioAvatar entity={ag} size="lg" />
+                <StudioAvatar entity={ag} size="lg" onlineDot />
                 <div className="min-w-0 flex-1">
                   <h3 className="text-[15px] font-semibold text-[var(--ink-primary)] truncate">
                     {ag.name}
@@ -1379,6 +1385,7 @@ function SpecialistsSection() {
               <Button size="sm" variant="secondary" onClick={() => setEditing({ ...ag })}>
                 {tr("配置", "Edit")}
               </Button>
+            </div>
             </div>
           </Card>
         ))}

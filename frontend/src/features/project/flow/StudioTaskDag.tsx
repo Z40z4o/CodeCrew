@@ -122,7 +122,7 @@ export function StudioTaskDag({
       });
     });
 
-    const edges: Array<{ id: string; fromId: string; toId: string; x1: number; y1: number; x2: number; y2: number; done: boolean }> = [];
+    const edges: Array<{ id: string; fromId: string; toId: string; x1: number; y1: number; x2: number; y2: number; done: boolean; active: boolean }> = [];
     for (const t of ordered) {
       const toPos = positions.get(t.id);
       if (!toPos) continue;
@@ -139,6 +139,7 @@ export function StudioTaskDag({
           x2: toPos.x,
           y2: toPos.y + NODE_H / 2,
           done: fromTask.status === "done",
+          active: t.status === "running" || fromTask.status === "running",
         });
       }
     }
@@ -194,15 +195,15 @@ export function StudioTaskDag({
       </div>
 
       {!collapsed && (
-        <div className="overflow-x-auto p-3 bg-[var(--bg-canvas)]">
+        <div className="overflow-x-auto p-4 bg-[var(--bg-canvas)] bg-studio-dots">
           <div className="relative" style={{ width: layout.width, height: layout.height }}>
             {layout.colKeys.map((_, idx) => (
               <div
                 key={idx}
-                className="absolute top-0 text-[10.5px] font-medium text-[var(--ink-muted)]"
+                className="absolute top-0 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]"
                 style={{ left: PAD_X + idx * (NODE_W + COL_GAP), width: NODE_W }}
               >
-                {tr(`第 ${idx + 1} 阶段`, `Stage ${idx + 1}`)}
+                {tr(`阶段 0${idx + 1}`, `Stage 0${idx + 1}`)}
               </div>
             ))}
 
@@ -212,16 +213,17 @@ export function StudioTaskDag({
               className="absolute inset-0 pointer-events-none"
             >
               {layout.edges.map((e) => {
-                const dx = Math.max(24, (e.x2 - e.x1) * 0.5);
+                const dx = Math.max(26, (e.x2 - e.x1) * 0.5);
                 const d = `M ${e.x1} ${e.y1} C ${e.x1 + dx} ${e.y1}, ${e.x2 - dx} ${e.y2}, ${e.x2} ${e.y2}`;
                 return (
                   <path
                     key={e.id}
                     d={d}
                     fill="none"
-                    stroke={e.done ? "var(--success)" : "var(--border-strong)"}
-                    strokeWidth={e.done ? 2 : 1.5}
-                    strokeDasharray={e.done ? undefined : "4 3"}
+                    stroke={e.active ? "var(--accent)" : e.done ? "var(--success)" : "var(--border-strong)"}
+                    strokeWidth={e.active ? 2.5 : e.done ? 2 : 1.5}
+                    strokeDasharray={e.active ? "5 3" : e.done ? undefined : "4 3"}
+                    className={e.active ? "animate-dag-flow" : undefined}
                   />
                 );
               })}

@@ -152,45 +152,23 @@ export function ProjectWorkspace() {
 
   return (
     <div data-testid="project-workspace" className="flex-1 flex flex-col min-h-0 overflow-hidden">
-      {/* Unified Clean Project Header — Zero Crowding at Any Viewport */}
-      <header className="px-5 pt-3 border-b border-[var(--border)] bg-[var(--bg-surface)] shrink-0 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <h1 className="text-[16.5px] font-bold tracking-[-0.015em] text-[var(--ink-primary)] truncate">
-              {activeChannel.name}
-            </h1>
-            {isBusy && <Badge tone="active">{tr("运行中", "Active")}</Badge>}
-            {activeChannel.archived && <Badge tone="neutral">{tr("已归档", "Archived")}</Badge>}
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <Button size="xs" variant="secondary" onClick={handleOpenPreview}>
-              <Globe className="w-3.5 h-3.5 text-[var(--active)]" />
-              <span>{tr("预览", "Preview")}</span>
-            </Button>
-            <Button
-              size="xs"
-              variant="soft"
-              data-testid="project-header-autopilot-btn"
-              onClick={() => openLaunchMissionModal({ channelId: activeChannel.id })}
-            >
-              <Compass className="w-3.5 h-3.5" />
-              <span>{tr("交由大管家", "Autopilot")}</span>
-            </Button>
-            <Button
-              size="xs"
-              variant="secondary"
-              data-testid="project-tools-btn"
-              onClick={() => setToolsOpen(true)}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{tr("工具箱", "Tools")}</span>
-            </Button>
-          </div>
+      {/* Unified 3-Zone Studio Project Header */}
+      <header className="px-4 sm:px-5 py-2.5 border-b border-[var(--border)] bg-[var(--bg-surface)] shrink-0 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span
+            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+              isBusy ? "bg-[var(--accent)] animate-pulse" : "bg-[var(--ink-primary)]"
+            }`}
+          />
+          <h1 className="text-[15.5px] font-bold tracking-[-0.02em] text-[var(--ink-primary)] truncate">
+            {activeChannel.name}
+          </h1>
+          {isBusy && <Badge tone="accent">{tr("运行中", "Live")}</Badge>}
+          {activeChannel.archived && <Badge tone="neutral">{tr("已归档", "Archived")}</Badge>}
         </div>
 
-        {/* 4 Seamless Project Tabs */}
-        <div className="flex items-center gap-1 overflow-x-auto">
+        {/* Center Segmented Floating Pill Bar */}
+        <div className="inline-flex p-1 rounded-xl bg-[var(--bg-inset)] border border-[var(--border)] overflow-x-auto max-w-full">
           {tabs.map((t) => {
             const Icon = t.icon;
             const active = nav.projectTab === t.id;
@@ -200,20 +178,22 @@ export function ProjectWorkspace() {
                 type="button"
                 data-testid={`project-tab-${t.id}`}
                 onClick={() => setProjectTab(t.id)}
-                className={`h-9 px-3.5 text-[13px] font-medium inline-flex items-center gap-1.5 border-b-2 transition whitespace-nowrap shrink-0 ${
+                className={`h-7.5 px-3 py-1 rounded-lg text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 ${
                   active
-                    ? "border-[var(--accent)] text-[var(--accent)]"
-                    : "border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                    ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-xs)]"
+                    : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className={`w-3.5 h-3.5 ${active ? "text-[var(--accent)]" : ""}`} />
                 <span>{tr(t.zh, t.en)}</span>
                 {t.count !== undefined && t.count > 0 && (
                   <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10.5px] font-semibold tabular-nums ${
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
                       t.warn
-                        ? "bg-[var(--warn-soft)] text-[var(--warn)]"
-                        : "bg-[var(--bg-inset)] text-[var(--ink-secondary)]"
+                        ? "bg-[var(--brand)] text-white"
+                        : active
+                        ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                        : "bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
                     }`}
                   >
                     {t.count}
@@ -222,6 +202,31 @@ export function ProjectWorkspace() {
               </button>
             );
           })}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Button size="xs" variant="secondary" onClick={handleOpenPreview}>
+            <Globe className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>{tr("预览", "Preview")}</span>
+          </Button>
+          <Button
+            size="xs"
+            variant="primary"
+            data-testid="project-header-autopilot-btn"
+            onClick={() => openLaunchMissionModal({ channelId: activeChannel.id })}
+          >
+            <Compass className="w-3.5 h-3.5" />
+            <span>{tr("交由大管家", "Autopilot")}</span>
+          </Button>
+          <Button
+            size="xs"
+            variant="secondary"
+            data-testid="project-tools-btn"
+            onClick={() => setToolsOpen(true)}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">{tr("工具箱", "Tools")}</span>
+          </Button>
         </div>
       </header>
 
