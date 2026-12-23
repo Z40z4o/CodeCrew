@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Optional
 
+from .. import config as app_config
 from ..database import db_session, utc_now
 from ..models import (
     CheckpointResolveRequest,
@@ -13,17 +14,35 @@ from ..models import (
     MissionPivotRequest,
     MissionUpdateRequest,
 )
-from .context_manager import estimate_tokens
+from .context_manager import _short_hash, estimate_tokens
 from .integration_service import notify_external_webhooks
 from .memory_service import build_compact_memory_block, upsert_memory
-from .orchestrator import _enrich_task_row, orchestrator
+from .orchestrator import _enrich_task_row, _should_rotate_claude_session, orchestrator
 from .runners import get_runner
 from .runners.base import RunnerRequest
 from .skill_registry import skill_registry
 from .spec_service import get_spec_context_for_work
-from .workspace_service import commit_and_merge_worktree, ensure_git_repo, is_branch_merged_into_main
+from .workspace_service import (
+    commit_and_merge_worktree,
+    ensure_git_repo,
+    filter_diff_for_llm,
+    is_branch_merged_into_main,
+)
 
 EFFORT_ORDER = ["none", "low", "medium", "high", "xhigh", "max", "ultra"]
+CHIEF_SESSION_ROTATE_TOKENS = 60_000
+_RESUMABLE_CHIEF_ENGINES = {"codex", "antigravity", "claude_code", "mock"}
+
+
+def _get_chief_scratch_dir() -> str:
+    """Returns a clean, permanently empty working directory for Chief pure-JSON calls so CLIs
+    never auto-discover and ingest large repository CLAUDE.md / AGENTS.md rule files."""
+    scratch = app_config.DB_PATH.parent / "chief_scratch"
+    try:
+        scratch.mkdir(parents=True, exist_ok=True)
+        return str(scratch)
+    except OSError:
+        return ""
 
 DEFAULT_CHIEF_PERSONA_PROMPT = (
     "你是冷静严谨的总经理助理（研发总控）。负责将老板的大目标拆解为清晰的并行/串行 DAG 子任务，"
@@ -440,7 +459,8 @@ class ChiefOfStaffService:
         prompt: str,
         system_prompt: str,
     ) -> tuple[bool, str, int]:
-        """Runs a tight, non-destructive Chief reasoning call and accounts for net tokens."""
+        """Runs a tight, non-destructive Chief reasoning call with mission-scoped session persistence,
+        clean scratch cwd (avoiding repo CLAUDE.md/AGENTS.md bloat), and exact per-turn delta accounting."""
         model_to_use = (mission.get("chief_model_override") or "").strip() or chief_agent["model"]
         effort_to_use = (mission.get("chief_effort_override") or "").strip() or clamp_effort(
             chief_agent["reasoning_effort"] or "low",
@@ -448,6 +468,7 @@ class ChiefOfStaffService:
             mission.get("effort_ceiling") or "high",
             mission.get("manual_effort") or "medium",
         )
+        persona_prefix = ""
         effective_system_prompt = system_prompt
         if chief_agent.get("is_manager_bot"):
             persona = (chief_agent.get("persona_prompt") or "").strip() or DEFAULT_CHIEF_PERSONA_PROMPT
@@ -459,28 +480,100 @@ class ChiefOfStaffService:
             }.get(rstyle, "")
             prefix_parts = [p for p in (persona, style_hint) if p]
             if prefix_parts:
-                effective_system_prompt = "\n".join(prefix_parts) + "\n\n" + system_prompt
+                persona_prefix = "\n".join(prefix_parts)
+                effective_system_prompt = persona_prefix + "\n\n" + system_prompt
+        else:
+            persona_prefix = (chief_agent.get("persona_prompt") or "").strip()
 
-        runner = get_runner(chief_agent["engine"])
-        est_in = estimate_tokens(prompt) + estimate_tokens(effective_system_prompt)
-        res = await runner.run(
-            RunnerRequest(
-                prompt=prompt,
-                system_prompt=effective_system_prompt,
-                mode="chat",
-                model=model_to_use,
-                reasoning_effort=effort_to_use,  # type: ignore[arg-type]
-                workdir=channel["workspace_path"] or "",
-                timeout_sec=120,
-                allow_native_skills=False,
-                persist_session=False,
+        engine_name = str(chief_agent["engine"] or "")
+        mission_id = str(mission.get("id") or "").strip()
+        chief_scope = f"chief:{mission_id}" if mission_id else "chief"
+        chief_rules_hash = _short_hash(f"{model_to_use}\n{persona_prefix}")
+        can_persist = bool(mission_id) and engine_name in _RESUMABLE_CHIEF_ENGINES
+        scratch_cwd = _get_chief_scratch_dir()
+        runner = get_runner(engine_name)
+
+        async with orchestrator._get_worker_lock(
+            mission["channel_id"], chief_agent["id"], f"{chief_scope}:{engine_name}"
+        ):
+            prev_sess_id = ""
+            prev_cum_in = 0
+            prev_cum_out = 0
+            prev_cum_cache = 0
+            prev_tool_profile = ""
+            if can_persist:
+                (
+                    prev_sess_id,
+                    _,
+                    prev_cum_in,
+                    prev_cum_out,
+                    prev_cum_cache,
+                    prev_tool_profile,
+                    prev_updated_at,
+                    prev_turn_in,
+                    prev_rules_hash,
+                ) = orchestrator._get_session(
+                    mission["channel_id"], chief_agent["id"], engine_name, scope=chief_scope
+                )
+                effective_prev_in = prev_turn_in if prev_turn_in > 0 else prev_cum_in
+                need_rotate = (
+                    (bool(prev_sess_id) and prev_rules_hash != chief_rules_hash)
+                    or (bool(prev_sess_id) and effective_prev_in >= CHIEF_SESSION_ROTATE_TOKENS)
+                    or _should_rotate_claude_session(
+                        engine_name,
+                        model_to_use,
+                        prev_sess_id,
+                        effective_prev_in,
+                        prev_updated_at,
+                        hard_rotate_tokens=CHIEF_SESSION_ROTATE_TOKENS,
+                    )
+                )
+                if need_rotate:
+                    prev_sess_id = ""
+                    prev_cum_in = 0
+                    prev_cum_out = 0
+                    prev_cum_cache = 0
+                    prev_tool_profile = ""
+
+            est_in = estimate_tokens(prompt) + (0 if prev_sess_id else estimate_tokens(effective_system_prompt))
+            res = await runner.run(
+                RunnerRequest(
+                    prompt=prompt,
+                    system_prompt=effective_system_prompt,
+                    mode="chat",
+                    model=model_to_use,
+                    reasoning_effort=effort_to_use,  # type: ignore[arg-type]
+                    workdir=scratch_cwd,
+                    timeout_sec=120,
+                    allow_native_skills=False,
+                    session_id=prev_sess_id,
+                    session_tool_profile=prev_tool_profile,
+                    persist_session=can_persist,
+                    can_execute_code=False,
+                )
             )
-        )
-        in_tok = int(getattr(res, "input_tokens", 0) or 0) or est_in
-        out_tok = int(getattr(res, "output_tokens", 0) or 0) or estimate_tokens(res.output if res.ok else "")
-        cache_tok = int(getattr(res, "cache_read_tokens", 0) or 0)
-        net_tok = max(0, in_tok - cache_tok) + out_tok
+            turn_in, turn_out, turn_cache, new_cum_in, new_cum_out, new_cum_cache = (
+                orchestrator._compute_turn_usage(
+                    res, est_in, prev_sess_id, prev_cum_in, prev_cum_out, prev_cum_cache
+                )
+            )
+            if can_persist and res.ok and res.session_id:
+                orchestrator._save_session(
+                    mission["channel_id"],
+                    chief_agent["id"],
+                    engine_name,
+                    res.session_id,
+                    0,
+                    new_cum_in,
+                    new_cum_out,
+                    new_cum_cache,
+                    scope=chief_scope,
+                    tool_profile=getattr(res, "tool_profile_used", "") or prev_tool_profile,
+                    last_turn_in=turn_in,
+                    rules_hash=chief_rules_hash,
+                )
 
+        net_tok = max(0, turn_in - turn_cache) + turn_out
         with db_session() as conn:
             conn.execute(
                 """
@@ -493,12 +586,12 @@ class ChiefOfStaffService:
                 (
                     mission["channel_id"],
                     chief_agent["id"],
-                    res.engine or chief_agent["engine"],
+                    res.engine or engine_name,
                     res.model_used or model_to_use,
                     effort_to_use,
-                    in_tok,
-                    out_tok,
-                    cache_tok,
+                    turn_in,
+                    turn_out,
+                    turn_cache,
                     res.duration_ms,
                     utc_now(),
                 ),
@@ -1925,8 +2018,45 @@ class ChiefOfStaffService:
             )
             return
 
-        # 3. Chief autonomous code & deliverable review
+        # 2b. Zero-token empty-diff fast-reject for real-engine code-only tasks with zero workspace edits
         handoff = task.get("handoff") or {}
+        raw_diff_txt = (task.get("git_diff") or "").strip()
+        has_real_diff = (
+            bool(handoff.get("changed_files"))
+            or ("=== GIT DIFF ===" in raw_diff_txt)
+            or ("diff --git " in raw_diff_txt)
+        )
+        engine_used = (task.get("engine_used") or "").strip().lower()
+        if (
+            (task.get("deliverable_type") or "code") == "code"
+            and engine_used not in ("", "mock")
+            and not has_real_diff
+        ):
+            await self._handle_task_reject_or_handoff(
+                mission,
+                chief,
+                ch,
+                task,
+                summary="代码类任务未在工作区产生任何有效文件改动（空 Diff），已零 Token 自动打回要求落盘代码。",
+                comments=[
+                    {
+                        "file": "(summary)",
+                        "line": 0,
+                        "side": "file",
+                        "comment": "检测到工作区无代码变更（空 Diff）。请直接在当前 Git Worktree 中修改/新增目标代码文件并运行验证，而非仅口头回复方案。",
+                    }
+                ],
+                next_effort=step_up_effort(
+                    task.get("planned_effort") or task.get("effort_used") or "low",
+                    mission["effort_policy"],
+                    mission["effort_ceiling"],
+                    mission["manual_effort"],
+                ),
+            )
+            return
+
+        # 3. Chief autonomous code & deliverable review (with smart noise-filtered diff)
+        filtered_diff = filter_diff_for_llm(raw_diff_txt, max_chars=7000) or "(无)"
         review_policy = (chief.get("review_prompt_override") or "").strip() or DEFAULT_CHIEF_REVIEW_PROMPT
         review_prompt = (
             f"请作为总经理助理严格审查子任务交付成果：\n"
@@ -1935,7 +2065,7 @@ class ChiefOfStaffService:
             f"门禁：{handoff.get('verification') or '未配置'}\n"
             f"改动文件：{', '.join(handoff.get('changed_files') or []) or '无'}\n"
             f"Agent 总结：{str(handoff.get('risks') or '')[:600]}\n\n"
-            f"Git Diff 节选：\n{(task.get('git_diff') or '(无)')[:7000]}\n\n"
+            f"Git Diff 节选：\n{filtered_diff}\n\n"
             f"【审查与打回准则】\n{review_policy}\n\n"
             "【输出格式契约（系统自动校验，仅输出严格 JSON）】\n"
             '{\n'

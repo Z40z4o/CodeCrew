@@ -481,7 +481,7 @@ def test_agy_cache_normalization_scope_isolation_and_channel_safety(client: Test
 
     sessions = client.get(f"/api/channels/{ch_a['id']}/sessions").json()
     scopes = {s["scope"] for s in sessions if s["agent_id"] == "coder"}
-    assert scopes == {"chat", "work"}
+    assert scopes == {"chat", f"work:{t_work['id']}"}
 
     del_res = client.delete(f"/api/channels/{ch_a['id']}")
     assert del_res.status_code == 200
@@ -3770,6 +3770,518 @@ def test_manager_bot_custom_stage_prompts_and_default_fallback(client: TestClien
     assert DEFAULT_CHIEF_PLAN_PROMPT in plan_def[2]
     assert DEFAULT_CHIEF_REVIEW_PROMPT in review_def[2]
     assert DEFAULT_CHIEF_PIVOT_PROMPT in pivot_def[2]
+
+
+def test_batch2_token_optimizations_all_six(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """End-to-end regression suite covering all 6 Batch-2 token optimizations."""
+    import asyncio
+    import json as _json
+    from datetime import datetime, timedelta, timezone
+
+    from app.database import db_session
+    from app.services.chief_of_staff_service import chief_of_staff
+    from app.services.context_manager import build_agent_prompt
+    from app.services.orchestrator import (
+        CLAUDE_HARD_ROTATE_TOKENS,
+        _should_rotate_claude_session,
+        orchestrator as _orch,
+    )
+    from app.services.runners import set_mock_runner
+    from app.services.runners.base import AgentRunner, RunnerRequest, RunnerResult
+    from app.services.runners.claude_code_runner import ClaudeCodeRunner
+    from app.services.runners.codex_runner import _build_cost_flags_with_profile
+    from app.services.workspace_service import filter_diff_for_llm
+
+    # ------------------------------------------------------------------
+    # #1. Chief of Staff persistent scoped session + clean scratch cwd +
+    #     exact cumulative delta usage + persona-change rotation + cleanup
+    # ------------------------------------------------------------------
+    ws_chief = tmp_path / "ws_chief_opt"
+    ws_chief.mkdir(parents=True, exist_ok=True)
+    # Place a giant fake repo CLAUDE.md inside ws_chief to verify Chief NEVER uses ws_chief as cwd
+    (ws_chief / "CLAUDE.md").write_text("GIANT_REPO_RULES " * 500, encoding="utf-8")
+    client.patch("/api/agents/coder", json={"engine": "mock"})
+    ch_chief = client.post(
+        "/api/channels",
+        json={"name": "Batch2-总控省流群", "workspace_path": str(ws_chief), "member_agent_ids": ["coder"]},
+    ).json()
+    mgr = client.post(
+        "/api/manager-bots",
+        json={
+            "name": "省流总控官",
+            "engine": "mock",
+            "persona_prompt": "PERSONA_ALPHA_V1",
+            "default_autonomy_level": "autonomous",
+            "subordinate_agent_ids": ["coder"],
+            "default_channel_id": ch_chief["id"],
+        },
+    ).json()
+
+    chief_calls: list[dict] = []
+
+    class ChiefOptRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            if "需要将老板目标拆解" in req.prompt:
+                chief_calls.append(
+                    {
+                        "stage": "plan",
+                        "workdir": req.workdir,
+                        "persist": req.persist_session,
+                        "in_sid": req.session_id,
+                        "allow_skills": req.allow_native_skills,
+                    }
+                )
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps(
+                        {
+                            "summary": "拆解 1 项核心任务",
+                            "tasks": [
+                                {
+                                    "key": "t1",
+                                    "title": "写工具函数",
+                                    "description": "新增 util.py",
+                                    "assigned_to": "coder",
+                                    "effort": "low",
+                                }
+                            ],
+                        },
+                        ensure_ascii=False,
+                    ),
+                    engine="mock",
+                    session_id="chief-sess-1",
+                    input_tokens=4000,
+                    output_tokens=200,
+                    cache_read_tokens=0,
+                    usage_is_cumulative=True,
+                )
+            if "严格审查子任务交付成果" in req.prompt:
+                chief_calls.append(
+                    {
+                        "stage": "review",
+                        "workdir": req.workdir,
+                        "persist": req.persist_session,
+                        "in_sid": req.session_id,
+                        "allow_skills": req.allow_native_skills,
+                    }
+                )
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps({"verdict": "approve", "summary": "实现干净通过"}),
+                    engine="mock",
+                    session_id="chief-sess-1",
+                    input_tokens=7200,  # cumulative: delta = 3200
+                    output_tokens=300,  # cumulative: delta = 100
+                    cache_read_tokens=3000,  # cumulative: delta = 3000 -> net = 200 + 100 = 300
+                    usage_is_cumulative=True,
+                )
+            if "评估该变更影响" in req.prompt:
+                chief_calls.append(
+                    {
+                        "stage": "pivot",
+                        "workdir": req.workdir,
+                        "persist": req.persist_session,
+                        "in_sid": req.session_id,
+                        "allow_skills": req.allow_native_skills,
+                    }
+                )
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps({"action": "note_only", "rationale": "仅备注", "new_tasks": []}),
+                    engine="mock",
+                    session_id="chief-sess-2",
+                    input_tokens=1500,
+                    output_tokens=80,
+                    cache_read_tokens=0,
+                    usage_is_cumulative=True,
+                )
+            # Coder work turn
+            if req.workdir:
+                (Path(req.workdir) / "util.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+            return RunnerResult(
+                ok=True,
+                output="done",
+                engine="mock",
+                session_id="work-s1",
+                input_tokens=500,
+                output_tokens=50,
+            )
+
+    set_mock_runner(ChiefOptRunner())
+    m = client.post(
+        "/api/missions?sync=true",
+        json={"title": "总控缓存测试", "goal": "新增 util.py", "manager_bot_id": mgr["id"], "auto_start": True},
+    ).json()
+    assert m["status"] == "completed"
+    assert len(chief_calls) == 2
+    assert chief_calls[0]["stage"] == "plan"
+    assert chief_calls[0]["persist"] is True and chief_calls[0]["in_sid"] == ""
+    assert chief_calls[0]["allow_skills"] is False
+    assert Path(chief_calls[0]["workdir"]).name == "chief_scratch"
+    assert Path(chief_calls[0]["workdir"]).resolve() != ws_chief.resolve()
+    assert chief_calls[1]["stage"] == "review"
+    assert chief_calls[1]["in_sid"] == "chief-sess-1"  # Reused mission-scoped session!
+
+    with db_session() as conn:
+        chief_logs = conn.execute(
+            "SELECT est_input_tokens, est_output_tokens, cache_read_tokens FROM usage_logs WHERE channel_id = ? AND mode = 'chief' ORDER BY id ASC",
+            (ch_chief["id"],),
+        ).fetchall()
+    assert len(chief_logs) == 2
+    assert (chief_logs[0]["est_input_tokens"], chief_logs[0]["est_output_tokens"]) == (4000, 200)
+    # Exact per-turn delta (NOT double-counted 7200!)
+    assert (
+        chief_logs[1]["est_input_tokens"],
+        chief_logs[1]["est_output_tokens"],
+        chief_logs[1]["cache_read_tokens"],
+    ) == (3200, 100, 3000)
+
+    # Mutating Manager Bot persona rotates Chief session cleanly on next call (Pivot)
+    client.patch(f"/api/manager-bots/{mgr['id']}", json={"persona_prompt": "PERSONA_BETA_V2"})
+    client.post(f"/api/missions/{m['id']}/pivot", json={"instruction": "记录下规范", "auto_resume": False})
+    assert len(chief_calls) == 3 and chief_calls[2]["stage"] == "pivot"
+    assert chief_calls[2]["in_sid"] == ""  # Rotated due to persona hash change!
+
+    # Deleting mission cleans up its `chief:<mission_id>` session row
+    del_m = client.delete(f"/api/missions/{m['id']}")
+    assert del_m.status_code == 200
+    with db_session() as conn:
+        rem = conn.execute(
+            "SELECT COUNT(*) AS c FROM channel_agent_sessions WHERE scope = ?", (f"chief:{m['id']}",)
+        ).fetchone()
+    assert rem["c"] == 0
+
+    # ------------------------------------------------------------------
+    # #2. Claude Code `--tools ""` pruning + fallback & AGY work compaction
+    # ------------------------------------------------------------------
+    cr = ClaudeCodeRunner()
+    cmd_no_tools = cr._build_cmd(
+        "claude",
+        RunnerRequest(prompt="json only", mode="chat", allow_native_skills=False),
+        resume_id="",
+    )
+    assert "--tools" in cmd_no_tools
+    assert cmd_no_tools[cmd_no_tools.index("--tools") + 1] == ""
+
+    cmd_with_skills = cr._build_cmd(
+        "claude",
+        RunnerRequest(prompt="check file", mode="chat", allow_native_skills=True),
+        resume_id="",
+    )
+    assert "--tools" not in cmd_with_skills
+
+    cmd_work = cr._build_cmd(
+        "claude",
+        RunnerRequest(prompt="code", mode="work", allow_native_skills=False),
+        resume_id="",
+    )
+    assert "--tools" not in cmd_work
+
+    # Fallback retry when older claude CLI rejects `--tools`
+    fallback_calls: list[bool] = []
+
+    async def _fake_claude_run_once(
+        claude_bin, req, resume_id, on_log, *, include_effort=True, include_tools_disable=True
+    ):
+        fallback_calls.append(include_tools_disable)
+        if include_tools_disable:
+            return (1, "", "error: unknown option '--tools'", ["error: unknown option '--tools'"], "", 0, 0, 0, True)
+        return (0, "fallback_ok", "", ["fallback_ok"], "cs-fb", 200, 30, 0, False)
+
+    monkeypatch.setattr("app.services.runners.claude_code_runner.resolve_claude_bin", lambda: "claude")
+    monkeypatch.setattr(cr, "_run_once", _fake_claude_run_once)
+    fb_res = asyncio.run(cr.run(RunnerRequest(prompt="hi", mode="chat", allow_native_skills=False)))
+    assert fb_res.ok is True and fb_res.output == "fallback_ok"
+    assert fallback_calls == [True, False]
+
+    # AGY work scope auto-compaction hook
+    compacted_ids: list[str] = []
+
+    async def _fake_compact(sid: str):
+        compacted_ids.append(sid)
+        return True
+
+    class FakeAgyWorkRunner(AgentRunner):
+        engine_name = "antigravity"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            return RunnerResult(
+                ok=True,
+                output="work done",
+                engine="antigravity",
+                model_used="gemini-4-neon-medium",
+                session_id="agy-work-heavy-1",
+                input_tokens=135_000,
+                output_tokens=200,
+                usage_is_cumulative=True,
+            )
+
+    ws_agy = tmp_path / "ws_agy_compact"
+    ws_agy.mkdir(parents=True, exist_ok=True)
+    client.patch("/api/agents/coder", json={"engine": "antigravity", "model": "gemini-4-neon-medium"})
+    ch_agy = client.post(
+        "/api/channels",
+        json={"name": "AGY压缩验证群", "workspace_path": str(ws_agy), "member_agent_ids": ["coder"]},
+    ).json()
+    t_agy = client.post(
+        "/api/tasks",
+        json={"channel_id": ch_agy["id"], "title": "大上下文任务", "description": "test", "assigned_to_agent_id": "coder"},
+    ).json()
+    orig_get_runner = __import__("app.services.orchestrator", fromlist=["get_runner"]).get_runner
+    monkeypatch.setattr(
+        "app.services.orchestrator.get_runner",
+        lambda eng: FakeAgyWorkRunner() if eng == "antigravity" else orig_get_runner(eng),
+    )
+    monkeypatch.setattr("app.services.orchestrator.compact_agy_conversation", _fake_compact)
+
+    async def _run_and_wait_compact():
+        await _orch.execute_task_worker(t_agy["id"])
+        await asyncio.sleep(0.05)
+
+    asyncio.run(_run_and_wait_compact())
+    assert "agy-work-heavy-1" in compacted_ids
+    client.patch("/api/agents/coder", json={"engine": "mock"})
+
+    # ------------------------------------------------------------------
+    # #3. Per-task `work:<task_id>` isolation + SPEC hash delta sync +
+    #     lean persistent-mode iter-2 prompt
+    # ------------------------------------------------------------------
+    ws_work = tmp_path / "ws_work_iso"
+    ws_work.mkdir(parents=True, exist_ok=True)
+    ch_work = client.post(
+        "/api/channels",
+        json={"name": "Work隔离验证群", "workspace_path": str(ws_work), "member_agent_ids": ["coder"]},
+    ).json()
+    client.put(
+        f"/api/channels/{ch_work['id']}/spec",
+        json={"content": "# SPEC\n- REQUIREMENT_INIT_SPEC_111\n"},
+    )
+
+    work_log: list[dict] = []
+
+    class WorkIsoRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            work_log.append({"in_sid": req.session_id, "prompt": req.prompt, "workdir": req.workdir})
+            idx = len(work_log)
+            if "持续模式" in req.prompt and idx == 5:
+                (Path(req.workdir) / "big_file.py").write_text(
+                    "\n".join(f"# UNIQUE_DIFF_PAYLOAD_999 line {i}" for i in range(120)),
+                    encoding="utf-8",
+                )
+                return RunnerResult(ok=True, output="first pass [CONTINUE]", engine="mock", session_id="sess-persist-c")
+            if "持续模式" in req.prompt and idx == 6:
+                return RunnerResult(ok=True, output="all verified [TASK_DONE]", engine="mock", session_id="sess-persist-c")
+            sid = req.session_id or f"work-sess-{idx}"
+            return RunnerResult(ok=True, output="ok", engine="mock", session_id=sid)
+
+    set_mock_runner(WorkIsoRunner())
+
+    t_a = client.post(
+        "/api/tasks",
+        json={"channel_id": ch_work["id"], "title": "任务A", "description": "做A", "assigned_to_agent_id": "coder"},
+    ).json()
+    # Run A #1 (cold): full SPEC injected
+    client.post(f"/api/tasks/{t_a['id']}/run?sync=true", json={})
+    assert work_log[0]["in_sid"] == ""
+    assert "【项目活契约 (.hub/SPEC.md)】" in work_log[0]["prompt"]
+    assert "REQUIREMENT_INIT_SPEC_111" in work_log[0]["prompt"]
+
+    # Run A #2 (retry with unchanged SPEC): resumes same session AND 0 SPEC repeated!
+    client.post(f"/api/tasks/{t_a['id']}/run?sync=true", json={})
+    assert work_log[1]["in_sid"] == "work-sess-1"
+    assert "SPEC.md" not in work_log[1]["prompt"]
+    assert "REQUIREMENT_INIT_SPEC_111" not in work_log[1]["prompt"]
+
+    # Update SPEC -> Run A #3: resumes same session AND injects ONLY compact SPEC diff!
+    client.put(
+        f"/api/channels/{ch_work['id']}/spec",
+        json={"content": "# SPEC\n- REQUIREMENT_INIT_SPEC_111\n- REQUIREMENT_DELTA_SPEC_222\n"},
+    )
+    client.post(f"/api/tasks/{t_a['id']}/run?sync=true", json={})
+    assert work_log[2]["in_sid"] == "work-sess-1"
+    assert "【项目活契约 (.hub/SPEC.md) 已更新 — 仅附变更 Diff】" in work_log[2]["prompt"]
+    assert "+- REQUIREMENT_DELTA_SPEC_222" in work_log[2]["prompt"]
+
+    # Brand-new Task B on SAME channel & SAME coder starts FRESH (isolated scope `work:<t_b>`)
+    t_b = client.post(
+        "/api/tasks",
+        json={"channel_id": ch_work["id"], "title": "任务B", "description": "做B", "assigned_to_agent_id": "coder"},
+    ).json()
+    client.post(f"/api/tasks/{t_b['id']}/run?sync=true", json={})
+    assert work_log[3]["in_sid"] == ""  # Must NOT inherit Task A's session!
+
+    # Persistent mode iter 2 sends compact GIT STATUS (not 4,000 chars of full diff body!)
+    t_c = client.post(
+        "/api/tasks",
+        json={"channel_id": ch_work["id"], "title": "持续模式省流", "description": "做C", "assigned_to_agent_id": "coder"},
+    ).json()
+    client.post(f"/api/tasks/{t_c['id']}/run?sync=true", json={"persistent_mode": True, "max_iterations": 3})
+    assert len(work_log) == 6
+    assert "big_file.py" in work_log[5]["prompt"]
+    assert "UNIQUE_DIFF_PAYLOAD_999" not in work_log[5]["prompt"]
+
+    # ------------------------------------------------------------------
+    # #4. Smart diff noise filter + Zero-token empty-diff fast-reject
+    # ------------------------------------------------------------------
+    noisy_raw_diff = (
+        "=== GIT STATUS ===\n"
+        "M package-lock.json\n"
+        "M dist/bundle.min.js\n"
+        "M assets/logo.png\n"
+        "M src/auth.py\n\n"
+        "=== GIT DIFF ===\n"
+        "diff --git a/package-lock.json b/package-lock.json\n"
+        + ("+\"lock-noise-entry\": \"1.0.0\",\n" * 400)
+        + "diff --git a/dist/bundle.min.js b/dist/bundle.min.js\n"
+        + ("+var x=1;\n" * 100)
+        + "diff --git a/assets/logo.png b/assets/logo.png\n"
+        "Binary file (4096 bytes)\n"
+        "diff --git a/src/auth.py b/src/auth.py\n"
+        "--- a/src/auth.py\n"
+        "+++ b/src/auth.py\n"
+        "@@ -1,2 +1,3 @@\n"
+        "+def verify_token(tok: str) -> bool:\n"
+        "+    return bool(tok and len(tok) > 8)\n"
+    )
+    filtered = filter_diff_for_llm(noisy_raw_diff, max_chars=1800)
+    assert "=== GIT STATUS ===" in filtered
+    assert "M package-lock.json" in filtered  # Status header preserved
+    assert "def verify_token" in filtered  # Real source hunk preserved!
+    assert "lock-noise-entry" not in filtered  # Lockfile body stripped!
+    assert "var x=1;" not in filtered  # Minified bundle stripped!
+    assert "已自动过滤锁文件/产物/二进制 Diff 细节" in filtered
+
+    # Zero-token empty-diff fast-reject for real-engine code task (0 Chief LLM calls!)
+    chief_review_calls = {"n": 0}
+
+    class CountingChiefRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            chief_review_calls["n"] += 1
+            return RunnerResult(ok=True, output=_json.dumps({"verdict": "approve", "summary": "ok"}), engine="mock")
+
+    set_mock_runner(CountingChiefRunner())
+    m_empty = client.post(
+        "/api/missions?sync=true",
+        json={"title": "空Diff快拒测试", "goal": "验证空Diff", "manager_bot_id": mgr["id"], "auto_start": False},
+    ).json()
+    t_empty_code = _orch.create_task_record(
+        channel_id=ch_chief["id"],
+        title="未改代码的编码任务",
+        description="新增 foo.py",
+        assigned_by_agent_id=mgr["id"],
+        assigned_to_agent_id="coder",
+        mission_id=m_empty["id"],
+        deliverable_type="code",
+    )
+    t_empty_doc = _orch.create_task_record(
+        channel_id=ch_chief["id"],
+        title="纯文档任务",
+        description="输出架构分析",
+        assigned_by_agent_id=mgr["id"],
+        assigned_to_agent_id="coder",
+        mission_id=m_empty["id"],
+        deliverable_type="doc",
+    )
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE tasks SET status = 'in_review', engine_used = 'codex', git_diff = '(工作区无代码变更)' WHERE id IN (?, ?)",
+            (t_empty_code["id"], t_empty_doc["id"]),
+        )
+        ch_row = conn.execute("SELECT * FROM channels WHERE id = ?", (ch_chief["id"],)).fetchone()
+        m_row = conn.execute("SELECT * FROM missions WHERE id = ?", (m_empty["id"],)).fetchone()
+        chief_dict = chief_of_staff._resolve_mission_chief(conn, m_row)
+    detail_empty = chief_of_staff.get_mission_detail(m_empty["id"])
+    t_code_d = next(t for t in detail_empty["tasks"] if t["id"] == t_empty_code["id"])
+    t_doc_d = next(t for t in detail_empty["tasks"] if t["id"] == t_empty_doc["id"])
+
+    asyncio.run(chief_of_staff._review_completed_task(detail_empty, chief_dict, ch_row, t_code_d))
+    assert chief_review_calls["n"] == 0  # Zero Chief tokens spent!
+    t_code_after = next(
+        t for t in chief_of_staff.get_mission_detail(m_empty["id"])["tasks"] if t["id"] == t_empty_code["id"]
+    )
+    assert t_code_after["status"] == "todo" and t_code_after["reject_count"] == 1
+
+    # Doc deliverable with empty git_diff still invokes Chief normally (not falsely fast-rejected)
+    asyncio.run(chief_of_staff._review_completed_task(detail_empty, chief_dict, ch_row, t_doc_d))
+    assert chief_review_calls["n"] == 1
+
+    # ------------------------------------------------------------------
+    # #5. Codex chat capability sniffing precision (delta_ctx isolation &
+    #     non-coder shell cue gating)
+    # ------------------------------------------------------------------
+    flags_delta, prof_delta = _build_cost_flags_with_profile(
+        RunnerRequest(
+            prompt="【群聊历史】Coder: 刚才改了 src/app.ts 代码并跑了 git diff 和测试\n\n老板：好的，辛苦了",
+            capability_hint_text="好的，辛苦了",
+            mode="chat",
+            allow_native_skills=True,
+            can_execute_code=True,
+        )
+    )
+    assert prof_delta == "slim"
+    assert "shell_tool" in flags_delta and "--ignore-user-config" in flags_delta
+
+    flags_pm, prof_pm = _build_cost_flags_with_profile(
+        RunnerRequest(
+            prompt="这个代码模块的测试风险大吗？",
+            capability_hint_text="这个代码模块的测试风险大吗？",
+            mode="chat",
+            allow_native_skills=True,
+            can_execute_code=False,
+        )
+    )
+    assert prof_pm == "slim"
+    assert "shell_tool" in flags_pm
+
+    flags_pm_file, prof_pm_file = _build_cost_flags_with_profile(
+        RunnerRequest(
+            prompt="请用终端查看文件 uploads/demo.mp4",
+            capability_hint_text="请用终端查看文件 uploads/demo.mp4",
+            mode="chat",
+            allow_native_skills=True,
+            can_execute_code=False,
+        )
+    )
+    assert "shell" in prof_pm_file and "shell_tool" not in flags_pm_file
+
+    # ------------------------------------------------------------------
+    # #6. DM lean protocol + no phantom hub-mcp in chat + Claude active ceiling
+    # ------------------------------------------------------------------
+    with db_session() as conn:
+        pm_row = conn.execute("SELECT * FROM agents WHERE id = 'pm'").fetchone()
+        coder_row = conn.execute("SELECT * FROM agents WHERE id = 'coder'").fetchone()
+
+    dm_sys, dm_user, dm_est = build_agent_prompt("dm-pm", pm_row, [pm_row])
+    grp_sys, grp_user, grp_est = build_agent_prompt("proj-demo", pm_row, [pm_row, coder_row])
+
+    assert "【1v1 私聊规范】" in dm_sys
+    assert "【群聊协作规范】" not in dm_sys
+    dm_proto = dm_sys.split("【1v1 私聊规范】", 1)[1].split("\n\n", 1)[0]
+    assert "[PASS]" not in dm_proto and "[PASS]" not in dm_user
+    assert "[TASK_ASSIGN]" not in dm_proto
+    assert "群里其他同事" not in dm_sys
+    assert "hub-mcp" not in dm_sys and "hub_assign_task" not in dm_sys
+    assert "你的身份: PM-产品经理" in dm_sys
+
+    assert "【群聊协作规范】" in grp_sys
+    assert "hub-mcp" not in grp_sys and "hub_assign_task" not in grp_sys
+    assert "[TASK_ASSIGN]" in grp_sys
+    assert dm_est < grp_est
+
+    # Active continuous Claude session rotates once hitting hard ceiling even when idle < 5 min
+    fresh_ts = (datetime.now(timezone.utc) - timedelta(seconds=20)).isoformat()
+    assert _should_rotate_claude_session("claude_code", "sonnet", "cs-active", CLAUDE_HARD_ROTATE_TOKENS + 5000, fresh_ts) is True
+    assert _should_rotate_claude_session("antigravity", "claude-opus-5-5", "ag-active", CLAUDE_HARD_ROTATE_TOKENS + 1000, fresh_ts) is True
+    assert _should_rotate_claude_session("claude_code", "sonnet", "cs-active", 55_000, fresh_ts) is False
+    assert _should_rotate_claude_session("antigravity", "gemini-4-neon-medium", "ag-gem", 180_000, fresh_ts) is False
 
 
 

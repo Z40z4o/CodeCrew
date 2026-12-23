@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import difflib
+import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -119,3 +120,48 @@ def get_spec_context_for_work(workspace_path: str, max_chars: int = 2400) -> str
                 diff_block = "\n\n【SPEC 最近变更摘要】\n" + "\n".join(diff_lines[:25])
 
     return f"【项目活契约 (.hub/SPEC.md)】\n{snippet}{diff_block}"
+
+
+def get_spec_hash(workspace_path: str) -> str:
+    """Returns a stable 8-char hash of `.hub/SPEC.md` so resumed work sessions skip unchanged specs (0 tokens)."""
+    if not workspace_path:
+        return hashlib.sha256(b"").hexdigest()[:8]
+    spec_file, _ = _spec_paths(workspace_path)
+    if not spec_file.is_file():
+        return hashlib.sha256(b"").hexdigest()[:8]
+    content = spec_file.read_text(encoding="utf-8", errors="replace").strip()
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()[:8]
+
+
+def get_spec_delta_for_resumed_work(workspace_path: str, max_chars: int = 1200) -> str:
+    """Returns only the compact SPEC diff (or bounded snippet if no `.spec_prev.md`) for a resumed work session."""
+    if not workspace_path:
+        return ""
+    spec_file, prev_file = _spec_paths(workspace_path)
+    if not spec_file.is_file():
+        return "【项目活契约 (.hub/SPEC.md) 已移除或清空】"
+    content = spec_file.read_text(encoding="utf-8", errors="replace").strip()
+    if not content:
+        return "【项目活契约 (.hub/SPEC.md) 已清空】"
+
+    if prev_file.is_file():
+        prev_text = prev_file.read_text(encoding="utf-8", errors="replace").strip()
+        if prev_text and prev_text != content:
+            diff_lines = list(
+                difflib.unified_diff(
+                    prev_text.splitlines(),
+                    content.splitlines(),
+                    fromfile="SPEC.prev",
+                    tofile="SPEC.md",
+                    lineterm="",
+                    n=1,
+                )
+            )
+            if diff_lines:
+                diff_body = "\n".join(diff_lines)
+                if len(diff_body) > max_chars:
+                    diff_body = diff_body[:max_chars].rstrip("\n") + "\n...(SPEC 变更已截断)..."
+                return f"【项目活契约 (.hub/SPEC.md) 已更新 — 仅附变更 Diff】\n{diff_body}"
+
+    snippet = content[:max_chars] + ("\n...(SPEC 已截断)..." if len(content) > max_chars else "")
+    return f"【项目活契约 (.hub/SPEC.md) 已更新】\n{snippet}"

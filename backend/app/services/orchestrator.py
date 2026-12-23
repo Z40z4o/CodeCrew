@@ -26,7 +26,7 @@ from .runners.base import RunnerRequest, RunnerResult
 from .runners.claude_code_runner import parse_claude_stream_event
 from .sandbox_service import dispatch_remote_sandbox, run_docker_check
 from .spec_service import get_spec_context_for_work
-from .workspace_service import capture_worktree_diff, prepare_task_worktree
+from .workspace_service import capture_worktree_diff, filter_diff_for_llm, prepare_task_worktree
 
 _DIFF_FILE_RE = re.compile(r"^(?:M|A|D|R\d*|\?\?)\s+(.+)$", re.MULTILINE)
 _DIFF_HEADER_RE = re.compile(r'^diff --git "?a/(.+?)"? "?b/(.+?)"?$')
@@ -294,9 +294,11 @@ BroadcastFn = Callable[[str, dict[str, Any]], Coroutine[Any, Any, None]]
 
 _TASK_ASSIGN_RE = re.compile(r"\[TASK_ASSIGN\]\s*(\{.*?\})\s*\[/TASK_ASSIGN\]", re.DOTALL)
 
-# Batch 1 Token Optimization constants
+# Batch 1 & 2 Token Optimization constants
 CLAUDE_CACHE_TTL_SEC = 290  # Anthropic prompt cache expires at 5m; rotate bloated stale sessions instead of paying uncached input
 CLAUDE_ROTATE_MIN_TOKENS = 40_000
+CLAUDE_HARD_ROTATE_TOKENS = 110_000  # Even during active continuous chat, rotate before context snowballs to 150k-200k+
+CLAUDE_WORK_HARD_ROTATE_TOKENS = 160_000
 AGY_COMPACT_THRESHOLD_TOKENS = 120_000
 
 _ALL_CALL_CUES = ("大家", "各位", "所有人", "全员", "你们", "一起", "分别", "@all", "@所有人")
@@ -338,15 +340,39 @@ def _should_rotate_claude_session(
     prev_sess_id: str,
     prev_cum_in: int,
     updated_at: str,
+    *,
+    hard_rotate_tokens: int = CLAUDE_HARD_ROTATE_TOKENS,
 ) -> bool:
-    """Rotates bloated Claude sessions once Anthropic's 5-min prompt cache has expired to avoid 100k+ uncached bills."""
+    """Rotates bloated Claude sessions either once Anthropic's 5-min prompt cache has expired (>= 40k tokens)
+    OR when active context hits the hard ceiling (default 110k tokens for chat)."""
     if not prev_sess_id or engine not in ("antigravity", "claude_code"):
         return False
     if engine == "antigravity" and "claude" not in (model or "").lower():
         return False
+    if hard_rotate_tokens > 0 and prev_cum_in >= hard_rotate_tokens:
+        return True
     if prev_cum_in < CLAUDE_ROTATE_MIN_TOKENS:
         return False
     return _seconds_since_iso(updated_at) > CLAUDE_CACHE_TTL_SEC
+
+
+def _extract_git_status_summary(git_diff: str, max_chars: int = 900) -> str:
+    """Extracts compact file-list status (without replaying full diff bodies) for persistent-mode self-checks."""
+    text = (git_diff or "").strip()
+    if not text or text.startswith("(工作区无代码变更"):
+        return "(暂无变更)"
+    if "=== GIT DIFF ===" in text:
+        head = text.split("=== GIT DIFF ===", 1)[0].strip()
+        if head:
+            if len(head) > max_chars:
+                return head[:max_chars].rstrip("\n") + "\n...(变更列表已截断)"
+            return head
+    files = _extract_changed_files(text)
+    if files:
+        joined = "\n".join(f"- {f}" for f in files[:30])
+        suffix = f"\n...(共 {len(files)} 个文件)" if len(files) > 30 else ""
+        return f"=== GIT STATUS ===\n{joined}{suffix}"[:max_chars]
+    return text[: min(400, max_chars)]
 
 
 def _prompt_has_all_call(text: str) -> bool:
@@ -1182,6 +1208,8 @@ class ChannelOrchestrator:
                     session_tool_profile=prev_tool_profile,
                     persist_session=True,
                     images=image_paths,
+                    capability_hint_text=trigger_text if (ch["type"] == "dm" or must_reply) else latest_text,
+                    can_execute_code=bool(agent["can_execute_code"]),
                 ),
                 on_log=_on_chat_stream if emit_stream else None,
             )
@@ -1962,6 +1990,7 @@ class ChannelOrchestrator:
             stopped_by_user = False
             injected_comment_sigs: set[str] = set()
 
+            work_scope = f"work:{task_id}"
             async with self._get_worker_lock(task["channel_id"], agent["id"], agent["engine"]):
                 (
                     prev_session_id,
@@ -1973,10 +2002,15 @@ class ChannelOrchestrator:
                     prev_updated_at,
                     prev_turn_in,
                     prev_rules_hash,
-                ) = self._get_session(task["channel_id"], agent["id"], agent["engine"], scope="work")
+                ) = self._get_session(task["channel_id"], agent["id"], agent["engine"], scope=work_scope)
                 effective_prev_in = prev_turn_in if prev_turn_in > 0 else prev_cum_in
                 if _should_rotate_claude_session(
-                    agent["engine"], model_to_use, prev_session_id, effective_prev_in, prev_updated_at
+                    agent["engine"],
+                    model_to_use,
+                    prev_session_id,
+                    effective_prev_in,
+                    prev_updated_at,
+                    hard_rotate_tokens=CLAUDE_WORK_HARD_ROTATE_TOKENS,
                 ):
                     prev_session_id = ""
                     prev_cum_in = 0
@@ -1988,8 +2022,6 @@ class ChannelOrchestrator:
                     task["channel_id"], last_synced_msg_id, exclude_agent_id=agent["id"]
                 )
                 delta_block = f"{delta_ctx}\n\n" if delta_ctx else ""
-                spec_ctx = get_spec_context_for_work(workspace_path)
-                spec_block = f"{spec_ctx}\n\n" if spec_ctx else ""
                 if prev_session_id:
                     work_rules_delta, work_rules_hash = build_resumed_rules_delta(
                         task["channel_id"],
@@ -1997,11 +2029,17 @@ class ChannelOrchestrator:
                         prev_rules_hash,
                         prev_updated_at,
                         exclude_pins_after_id=last_synced_msg_id if delta_ctx else 0,
+                        workspace_path=workspace_path,
                     )
                     work_rules_block = f"{work_rules_delta}\n\n" if work_rules_delta else ""
+                    spec_block = ""  # Handled via `work_rules_delta` (0 tokens when SPEC unchanged; compact diff when changed)
                     work_sys_prompt = agent["system_prompt"]
                 else:
-                    work_rules_state = compute_session_rules_state(task["channel_id"], agent)
+                    spec_ctx = get_spec_context_for_work(workspace_path)
+                    spec_block = f"{spec_ctx}\n\n" if spec_ctx else ""
+                    work_rules_state = compute_session_rules_state(
+                        task["channel_id"], agent, workspace_path=workspace_path
+                    )
                     work_rules_hash = work_rules_state["rules_hash"]
                     work_rules_block = (
                         f"{work_rules_state['pin_block']}\n\n" if work_rules_state["pin_block"] else ""
@@ -2076,14 +2114,15 @@ class ChannelOrchestrator:
                             await _on_log(banner)
                             final_logs_parts.append(banner)
                             gate_fail_block = (
-                                f"\n【零 Token 门禁拦截报错（请优先修复此错误）】\n{last_gate_failure}\n"
+                                f"\n【零 Token 门禁拦截报错（请优先修复此错误）】\n{last_gate_failure[:1200]}\n"
                                 if last_gate_failure
                                 else ""
                             )
+                            status_summary = _extract_git_status_summary(git_diff, max_chars=900)
                             iter_prompt = (
                                 f"【持续模式第 {iter_idx}/{total_iters} 轮自查】\n"
                                 f"{gate_fail_block}"
-                                f"当前工作目录 Diff 摘要:\n{(git_diff or '(暂无变更)')[:4000]}\n\n"
+                                f"当前工作区已变更文件清单（完整代码已在会话内，按需查看）：\n{status_summary}\n\n"
                                 "请检查并修复上述报错、未实现要点或遗漏边界；"
                                 "全部验收通过后请在末尾输出 `[TASK_DONE]`，否则输出 `[CONTINUE]` 并简述原因。"
                             )
@@ -2131,7 +2170,7 @@ class ChannelOrchestrator:
                                 new_cum_in,
                                 new_cum_out,
                                 new_cum_cache,
-                                scope="work",
+                                scope=work_scope,
                                 tool_profile=prev_tool_profile,
                                 last_turn_in=turn_in,
                                 rules_hash=work_rules_hash,
@@ -2141,6 +2180,21 @@ class ChannelOrchestrator:
                                 "session_updated",
                                 {"agent_id": agent["id"], "session_id": res.session_id},
                             )
+                            # Locked background AGY compaction in work scope (waits for worker lock release)
+                            now_mono = time.monotonic()
+                            last_c = self._last_compact_ts.get(res.session_id, 0.0)
+                            if (
+                                agent["engine"] == "antigravity"
+                                and "claude" not in (model_to_use or "").lower()
+                                and turn_in >= AGY_COMPACT_THRESHOLD_TOKENS
+                                and (now_mono - last_c) >= 120.0
+                            ):
+                                self._last_compact_ts[res.session_id] = now_mono
+                                asyncio.create_task(
+                                    self._compact_agy_locked(
+                                        task["channel_id"], agent["id"], agent["engine"], res.session_id
+                                    )
+                                )
 
                         with db_session() as conn:
                             conn.execute(
@@ -2433,7 +2487,7 @@ class ChannelOrchestrator:
             if not reviewer:
                 raise ValueError(f"Reviewer agent {reviewer_agent_id} not found")
 
-        diff_snippet = (task["git_diff"] or "(暂无代码 Diff)")[:12000]
+        diff_snippet = filter_diff_for_llm(task["git_diff"] or "(暂无代码 Diff)", max_chars=12000)
         try:
             handoff_data = json.loads((task["handoff_json"] if "handoff_json" in task.keys() else "{}") or "{}")
         except Exception:

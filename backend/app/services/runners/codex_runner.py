@@ -55,6 +55,12 @@ _SHELL_WORK_CUES = (
     "工作区", "目录", "运行", "执行", "脚本", "查看文件", "读文件",
     "代码", "修改", "构建", "测试", "diff", "git", "文件", "src/",
 )
+# Tighter shell cue set for non-coding roles (e.g. PM/Planner) in chat mode so casual discussion of
+# "代码/测试/修改" does not permanently unlock shell_tool + workspace plugins.
+_NON_CODER_SHELL_CUES = (
+    "终端", "命令行", "shell", "ffmpeg", "视频", ".mp4", "抽帧",
+    "查看文件", "读文件", "看下文件", "uploads/",
+)
 _VIDEO_REMOTE_CUES = (
     "视频", ".mp4", ".mov", ".mkv", "video understanding", "video-understanding", "抽帧", "剪辑", "画面",
 )
@@ -175,15 +181,18 @@ def _build_cost_flags_with_profile(req: RunnerRequest) -> tuple[list[str], str]:
     ws_caps = _sniff_workspace_capabilities(req.workdir) if req.allow_native_skills else set()
 
     if req.mode == "chat":
-        prompt_only = req.prompt or ""
+        # Prefer isolated current-turn trigger text when supplied so historical peer chatter in `delta_ctx`
+        # never falsely upgrades a slim chat session to heavy shell/plugin tool profiles.
+        prompt_only = (req.capability_hint_text or "").strip() or (req.prompt or "")
+        shell_cues = _SHELL_WORK_CUES if req.can_execute_code else _NON_CODER_SHELL_CUES
         caps: set[str] = set(sticky_caps)
         if req.allow_native_skills:
-            if _prompt_has_any(prompt_only, _SHELL_WORK_CUES):
+            if _prompt_has_any(prompt_only, shell_cues):
                 caps.add("shell")
             if _prompt_has_any(prompt_only, _BROWSER_UI_CUES):
                 caps.add("browser")
             if _prompt_has_any(prompt_only, _VIDEO_REMOTE_CUES) or "video" in ws_caps:
-                if _prompt_has_any(prompt_only, _VIDEO_REMOTE_CUES) or _prompt_has_any(prompt_only, _SHELL_WORK_CUES):
+                if _prompt_has_any(prompt_only, _VIDEO_REMOTE_CUES) or _prompt_has_any(prompt_only, shell_cues):
                     caps.add("video")
                     caps.add("remote")
             if _prompt_has_any(prompt_only, _PLUGIN_SKILL_CUES):

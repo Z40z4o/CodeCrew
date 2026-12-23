@@ -210,6 +210,7 @@ async def delete_manager_bot(bot_id: str):
             raise HTTPException(404, "Manager bot not found")
     chief_of_staff.stop_missions_for_manager_bot(bot_id)
     with db_session() as conn:
+        conn.execute("DELETE FROM channel_agent_sessions WHERE agent_id = ?", (bot_id,))
         conn.execute("DELETE FROM manager_bots WHERE id = ?", (bot_id,))
     await orchestrator.emit("__all__", "manager_bot_deleted", {"manager_bot_id": bot_id})
     return {"deleted": bot_id}

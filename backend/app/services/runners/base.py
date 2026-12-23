@@ -59,6 +59,8 @@ class RunnerRequest:
     remote_agent: bool = False
     mcp_url: str = ""
     images: list[str] = field(default_factory=list)
+    capability_hint_text: str = ""
+    can_execute_code: bool = True
 
 
 @dataclass

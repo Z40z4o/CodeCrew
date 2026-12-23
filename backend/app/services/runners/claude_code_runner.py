@@ -206,6 +206,7 @@ class ClaudeCodeRunner(AgentRunner):
         resume_id: str,
         *,
         include_effort: bool = True,
+        include_tools_disable: bool = True,
         mcp_config_path: str = "",
     ) -> list[str]:
         argv_prefix, is_cmd_wrapper = _resolve_claude_argv_prefix(claude_bin)
@@ -231,8 +232,12 @@ class ClaudeCodeRunner(AgentRunner):
             if mcp_config_path:
                 cmd.extend(["--mcp-config", mcp_config_path])
         else:
-            # Chat mode stays non-destructive & read-only without hijacking persona via Plan Mode
+            # Chat mode stays non-destructive & read-only without hijacking persona via Plan Mode.
+            # When native skills/tools are disabled (e.g. Chief JSON calls, pure text chat), also pass
+            # `--tools ""` to strip built-in Claude Code tool schemas (~10k-15k tokens on cold start).
             cmd.extend(["--permission-mode", "default", "--disallowedTools", _CHAT_DISALLOWED_TOOLS])
+            if not req.allow_native_skills and include_tools_disable:
+                cmd.extend(["--tools", ""])
         if not req.allow_native_skills:
             cmd.append("--strict-mcp-config")
         return cmd
@@ -245,6 +250,7 @@ class ClaudeCodeRunner(AgentRunner):
         on_log: Optional[LogCallback],
         *,
         include_effort: bool = True,
+        include_tools_disable: bool = True,
     ) -> tuple[int, str, str, list[str], str, int, int, int, bool]:
         cwd = req.workdir if (req.workdir and os.path.isdir(req.workdir)) else os.getcwd()
         mcp_tmp_path = ""
@@ -274,6 +280,7 @@ class ClaudeCodeRunner(AgentRunner):
             req,
             resume_id,
             include_effort=include_effort,
+            include_tools_disable=include_tools_disable,
             mcp_config_path=mcp_tmp_path,
         )
 
@@ -424,9 +431,35 @@ class ClaudeCodeRunner(AgentRunner):
         try:
             resume_id = (req.session_id or "").strip() if req.persist_session else ""
             include_effort = True
+            include_tools_disable = True
             rc, output, err_detail, raw_logs, session_id, in_tok, out_tok, cache_tok, is_err = (
-                await self._run_once(claude_bin, req, resume_id, on_log, include_effort=include_effort)
+                await self._run_once(
+                    claude_bin,
+                    req,
+                    resume_id,
+                    on_log,
+                    include_effort=include_effort,
+                    include_tools_disable=include_tools_disable,
+                )
             )
+
+            # Fallback if an older claude CLI does not recognize `--tools`
+            if (rc != 0 or is_err) and req.mode != "work" and not req.allow_native_skills and include_tools_disable:
+                joined_tools = (err_detail + "\n" + "\n".join(raw_logs[-8:])).lower()
+                if "--tools" in joined_tools and any(
+                    k in joined_tools for k in ("unknown option", "unrecognized", "unexpected argument", "invalid option")
+                ):
+                    include_tools_disable = False
+                    rc, output, err_detail, raw_logs, session_id, in_tok, out_tok, cache_tok, is_err = (
+                        await self._run_once(
+                            claude_bin,
+                            req,
+                            resume_id,
+                            on_log,
+                            include_effort=include_effort,
+                            include_tools_disable=False,
+                        )
+                    )
 
             # Fallback if an older claude CLI does not recognize `--effort`
             if (rc != 0 or is_err) and _map_claude_effort(req.reasoning_effort):
@@ -436,7 +469,14 @@ class ClaudeCodeRunner(AgentRunner):
                 ):
                     include_effort = False
                     rc, output, err_detail, raw_logs, session_id, in_tok, out_tok, cache_tok, is_err = (
-                        await self._run_once(claude_bin, req, resume_id, on_log, include_effort=False)
+                        await self._run_once(
+                            claude_bin,
+                            req,
+                            resume_id,
+                            on_log,
+                            include_effort=False,
+                            include_tools_disable=include_tools_disable,
+                        )
                     )
 
             # Auto-fallback to fresh session if `--resume` failed due to stale/expired session ID
@@ -444,7 +484,14 @@ class ClaudeCodeRunner(AgentRunner):
                 joined = (err_detail + "\n" + "\n".join(raw_logs[-8:])).lower()
                 if any(k in joined for k in ("session", "resume", "not found", "invalid", "no conversation")):
                     rc, output, err_detail, raw_logs, session_id, in_tok, out_tok, cache_tok, is_err = (
-                        await self._run_once(claude_bin, req, "", on_log, include_effort=include_effort)
+                        await self._run_once(
+                            claude_bin,
+                            req,
+                            "",
+                            on_log,
+                            include_effort=include_effort,
+                            include_tools_disable=include_tools_disable,
+                        )
                     )
 
             dur = int((time.perf_counter() - t0) * 1000)

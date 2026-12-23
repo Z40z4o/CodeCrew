@@ -8,6 +8,7 @@ from typing import Any, Optional
 from ..config import MAX_SINGLE_MSG_CHARS, SUMMARY_TRIGGER_OVERFLOW
 from ..database import db_session
 from .memory_service import build_compact_memory_block, list_memories
+from .spec_service import get_spec_delta_for_resumed_work, get_spec_hash
 
 _SHORT_ACK_RE = re.compile(
     r"^(收到|好的|明白|ok|okay|行|可以|没问题|不错|赞|辛苦了|谢谢|了解|嗯|好|同意|确认|收到啦|好的老板|\+1|111|666)"
@@ -77,11 +78,12 @@ def compute_session_rules_state(
     channel_id: str,
     agent_row: Any,
     exclude_pins_after_id: int = 0,
+    workspace_path: str = "",
 ) -> dict[str, str]:
     """
-    Computes compact composite hash `<prompt_h>:<mem_h>:<pin_h>` for a channel+agent session.
-    Allows resumed CLI long-sessions to spend 0 extra tokens when rules are unchanged,
-    while immediately injecting compact deltas whenever prompt, memory, or pinned messages change.
+    Computes compact composite hash `<prompt_h>:<mem_h>:<pin_h>` (or `:<spec_h>` when `workspace_path` is passed
+    for `work` sessions) so resumed CLI long-sessions spend 0 extra tokens when rules/spec are unchanged,
+    while immediately injecting compact deltas whenever prompt, memory, pinned messages, or SPEC.md change.
     """
     role_title = str(agent_row["role_title"] or "").strip()
     sys_prompt = str(agent_row["system_prompt"] or "").strip()
@@ -93,11 +95,14 @@ def compute_session_rules_state(
     pin_block, pin_h = build_pinned_messages_block(
         channel_id, exclude_after_id=exclude_pins_after_id
     )
+    spec_h = get_spec_hash(workspace_path) if workspace_path else ""
+    rules_hash = f"{prompt_h}:{mem_h}:{pin_h}:{spec_h}" if workspace_path else f"{prompt_h}:{mem_h}:{pin_h}"
     return {
-        "rules_hash": f"{prompt_h}:{mem_h}:{pin_h}",
+        "rules_hash": rules_hash,
         "prompt_h": prompt_h,
         "mem_h": mem_h,
         "pin_h": pin_h,
+        "spec_h": spec_h,
         "memory_block": memory_block,
         "pin_block": pin_block,
     }
@@ -109,13 +114,17 @@ def build_resumed_rules_delta(
     prev_rules_hash: str,
     prev_updated_at: str,
     exclude_pins_after_id: int = 0,
+    workspace_path: str = "",
 ) -> tuple[str, str]:
     """
-    Compares current prompt/memory/pinned state against a resumed session's saved `rules_hash`.
+    Compares current prompt/memory/pinned(/spec) state against a resumed session's saved `rules_hash`.
     Returns (delta_block, new_rules_hash). Returns ("", new_rules_hash) when nothing changed (0 tokens!).
     """
     state = compute_session_rules_state(
-        channel_id, agent_row, exclude_pins_after_id=exclude_pins_after_id
+        channel_id,
+        agent_row,
+        exclude_pins_after_id=exclude_pins_after_id,
+        workspace_path=workspace_path,
     )
     cur_hash = state["rules_hash"]
     if prev_rules_hash == cur_hash:
@@ -127,6 +136,7 @@ def build_resumed_rules_delta(
         old_p = old_parts[0] if len(old_parts) > 0 else ""
         old_m = old_parts[1] if len(old_parts) > 1 else ""
         old_pin = old_parts[2] if len(old_parts) > 2 else ""
+        old_spec = old_parts[3] if len(old_parts) > 3 else ""
 
         if old_p != state["prompt_h"]:
             sp = str(agent_row["system_prompt"] or "").strip()
@@ -148,6 +158,15 @@ def build_resumed_rules_delta(
                 parts.append(state["pin_block"])
             elif state["pin_h"] == _short_hash(""):
                 parts.append("【群置顶关键信息已清空】")
+
+        if workspace_path and old_spec != state["spec_h"]:
+            empty_spec_h = _short_hash("")
+            if not old_spec and state["spec_h"] == empty_spec_h:
+                pass
+            else:
+                spec_delta = get_spec_delta_for_resumed_work(workspace_path)
+                if spec_delta:
+                    parts.append(spec_delta)
     else:
         # Legacy session with no saved rules_hash yet: inject newer memories and any existing pinned messages once
         if prev_updated_at:
@@ -161,6 +180,10 @@ def build_resumed_rules_delta(
                 parts.append("【新增记忆与规则（请立即生效）】\n" + "\n".join(lines))
         if state["pin_block"]:
             parts.append(state["pin_block"])
+        if workspace_path and state["spec_h"] != _short_hash(""):
+            spec_delta = get_spec_delta_for_resumed_work(workspace_path)
+            if spec_delta:
+                parts.append(spec_delta)
 
     return "\n\n".join(parts), cur_hash
 
@@ -259,30 +282,45 @@ def build_agent_prompt(
     )
     memory_block = build_compact_memory_block(agent_id=agent_row["id"])
 
-    skill_note = (
-        "\n6. 你已获授权，执行任务或讨论时可直接调用本地 CLI（agy / codex）内置的 Skills 与插件。"
-        if allow_native_skills
-        else ""
-    )
+    is_dm = bool(ch and ch["type"] == "dm")
+    if is_dm:
+        skill_note_dm = (
+            "\n3. 已获授权在需要时调用本地 CLI 内置 Skills/插件。"
+            if allow_native_skills
+            else ""
+        )
+        protocol_rules = (
+            "【1v1 私聊规范】\n"
+            "1. 直接、简练回应老板，不客套不注水；发现方案漏洞或风险时直白指出。\n"
+            "2. 已落盘到工作区的长文档只报核心结论与文件路径，禁止整篇复述。"
+            f"{skill_note_dm}\n"
+            f"你的身份: {agent_row['name']}（{agent_row['role_title']}，派单用ID: {agent_row['id']}）"
+        )
+    else:
+        skill_note = (
+            "\n6. 你已获授权，执行任务或讨论时可直接调用本地 CLI（agy / codex / claude）内置的 Skills 与插件。"
+            if allow_native_skills
+            else ""
+        )
 
-    pass_rule = (
-        "3. 老板本轮明确点名了你，请直接简明回应或表态（哪怕只有一句话确认），本轮禁止输出 `[PASS]`。\n"
-        if must_reply
-        else "3. 如果当前话题不需要你插话、或你没有实质补充，请仅输出 `[PASS]`（系统会保持静默，不会刷屏）。\n"
-    )
+        pass_rule = (
+            "3. 老板本轮明确点名了你，请直接简明回应或表态（哪怕只有一句话确认），本轮禁止输出 `[PASS]`。\n"
+            if must_reply
+            else "3. 如果当前话题不需要你插话、或你没有实质补充，请仅输出 `[PASS]`（系统会保持静默，不会刷屏）。\n"
+        )
 
-    protocol_rules = (
-        "【群聊协作规范】\n"
-        "1. 像真实高效团队的同事在工作群里一样自然、简练地沟通；不要自报内部编号，也不要用“就位/职责/待办”这类机器人模板。\n"
-        "2. 禁止客套、奉承或重复别人刚说过的话；发现老板或同事方案有漏洞/风险时直白指出。\n"
-        + pass_rule
-        + "4. 【省流控长】已落盘到工作区文档（如 tasks.md / review-queue.md / SPEC.md）的详细内容，群里只发 3~5 行核心结论与文件路径，禁止整篇复述；常规讨论直奔重点，避免冗余展开。\n"
-        "5. 需要真正派发工程落地任务或更新项目契约时，若已挂载 `hub-mcp` 工具，优先调用强类型工具 `hub_assign_task` / `hub_read_spec` / `hub_update_spec` / `hub_get_diff`（参数: channel_id=`" + channel_id + "`）；若无工具权限则退回在回复末尾附带：\n"
-        '   [TASK_ASSIGN]{"to":"<成员ID>","title":"<简短标题>","description":"<目标与验收标准>"}[/TASK_ASSIGN]'
-        f"{skill_note}\n"
-        f"群里其他同事: {peer_desc or '无'}\n"
-        f"你的身份: {agent_row['name']}（{agent_row['role_title']}，派单用ID: {agent_row['id']}）"
-    )
+        protocol_rules = (
+            "【群聊协作规范】\n"
+            "1. 像真实高效团队的同事在工作群里一样自然、简练地沟通；不要自报内部编号，也不要用“就位/职责/待办”这类机器人模板。\n"
+            "2. 禁止客套、奉承或重复别人刚说过的话；发现老板或同事方案有漏洞/风险时直白指出。\n"
+            + pass_rule
+            + "4. 【省流控长】已落盘到工作区文档（如 tasks.md / review-queue.md / SPEC.md）的详细内容，群里只发 3~5 行核心结论与文件路径，禁止整篇复述；常规讨论直奔重点，避免冗余展开。\n"
+            "5. 仅在需要真正派发工程落地任务时，在回复末尾附带：\n"
+            '   [TASK_ASSIGN]{"to":"<成员ID>","title":"<简短标题>","description":"<目标与验收标准>"}[/TASK_ASSIGN]'
+            f"{skill_note}\n"
+            f"群里其他同事: {peer_desc or '无'}\n"
+            f"你的身份: {agent_row['name']}（{agent_row['role_title']}，派单用ID: {agent_row['id']}）"
+        )
 
     sys_parts = [agent_row["system_prompt"].strip(), protocol_rules]
     if memory_block:
@@ -291,10 +329,16 @@ def build_agent_prompt(
 
     ctx_parts: list[str] = []
     if ch:
-        ctx_parts.append(
-            f"【当前频道】{ch['name']} (type={ch['type']})\n"
-            f"工作目录: {ch['workspace_path'] or '未绑定'} | GitHub: {ch['github_url'] or '未绑定'} | Drive同步: {ch['drive_sync_path'] or '未绑定'}"
-        )
+        if is_dm:
+            dm_meta = [f"【1v1 私聊】{ch['name']}"]
+            if ch["workspace_path"]:
+                dm_meta.append(f"工作目录: {ch['workspace_path']}")
+            ctx_parts.append("\n".join(dm_meta))
+        else:
+            ctx_parts.append(
+                f"【当前频道】{ch['name']} (type={ch['type']})\n"
+                f"工作目录: {ch['workspace_path'] or '未绑定'} | GitHub: {ch['github_url'] or '未绑定'} | Drive同步: {ch['drive_sync_path'] or '未绑定'}"
+            )
         if ch["rolling_summary"]:
             ctx_parts.append(f"【历史滚动纪要】\n{ch['rolling_summary']}")
     if pinned_block:
@@ -307,7 +351,9 @@ def build_agent_prompt(
             txt = txt[:MAX_SINGLE_MSG_CHARS] + "\n...(长消息已截断)..."
         msg_lines.append(f"[{r['sender_name']}]: {txt}")
     ctx_parts.append("\n".join(msg_lines))
-    if must_reply:
+    if is_dm:
+        ctx_parts.append(f"请以「{agent_row['name']}」的身份直接简明回复老板。")
+    elif must_reply:
         ctx_parts.append(
             f"老板直接点名了「{agent_row['name']}」，请简明回应（哪怕只有一句话确认或表态），本次禁止输出 [PASS]。"
         )

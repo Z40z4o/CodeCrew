@@ -197,6 +197,153 @@ def capture_worktree_diff(worktree_path: str, base_workspace_path: str = "") -> 
     return "\n\n".join(parts)
 
 
+_NOISY_DIFF_BASENAMES = {
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lockb",
+    "bun.lock",
+    "uv.lock",
+    "poetry.lock",
+    "pipfile.lock",
+    "cargo.lock",
+    "go.sum",
+    "composer.lock",
+    "gemfile.lock",
+    "podfile.lock",
+    "flake.lock",
+}
+_NOISY_DIFF_SUFFIXES = (
+    ".min.js",
+    ".min.css",
+    ".bundle.js",
+    ".chunk.js",
+    ".map",
+    ".snap",
+    ".pb.go",
+    ".generated.ts",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".eot",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".gif",
+    ".ico",
+    ".pdf",
+    ".zip",
+    ".glb",
+    ".gltf",
+)
+_NOISY_DIFF_DIRS = {"dist", "build", "node_modules", ".next", "vendor", "coverage"}
+_DIFF_BLOCK_PATH_RE = re.compile(r'^diff --git "?a/(.+?)"? "?b/(.+?)"?$')
+
+
+def _is_noisy_diff_path(rel_path: str) -> bool:
+    norm = (rel_path or "").strip().strip('"').replace("\\", "/").lower()
+    if not norm:
+        return False
+    parts = norm.split("/")
+    base = parts[-1]
+    if base in _NOISY_DIFF_BASENAMES:
+        return True
+    if any(base.endswith(suf) for suf in _NOISY_DIFF_SUFFIXES):
+        return True
+    if any(seg in _NOISY_DIFF_DIRS for seg in parts[:-1]):
+        return True
+    return False
+
+
+def filter_diff_for_llm(raw_diff: str, max_chars: int = 7000) -> str:
+    """
+    Prepares a high-signal git diff view for LLM reviewers (Chief Review / Cross Review) without altering
+    the lossless `tasks.git_diff` stored for the UI Diff Viewer:
+    - Always keeps `=== GIT STATUS ===` so reviewers see every touched file.
+    - Strips diff bodies of lockfiles, minified/generated artifacts, build outputs, and binary files so
+      a single dependency bump never starves real source-code hunks of the char budget.
+    """
+    text = (raw_diff or "").strip()
+    if not text:
+        return ""
+    if "diff --git " not in text:
+        return text[:max_chars]
+
+    status_block = ""
+    diff_section = text
+    marker = "=== GIT DIFF ==="
+    if marker in text:
+        head, tail = text.split(marker, 1)
+        status_block = head.strip()
+        diff_section = tail.strip()
+
+    # Split into individual `diff --git ...` file blocks
+    blocks: list[tuple[str, str]] = []
+    cur_path = ""
+    cur_lines: list[str] = []
+    for line in diff_section.splitlines():
+        if line.startswith("diff --git "):
+            if cur_lines:
+                blocks.append((cur_path, "\n".join(cur_lines)))
+            m = _DIFF_BLOCK_PATH_RE.match(line.strip())
+            cur_path = (m.group(2) if m else "").strip()
+            cur_lines = [line]
+        else:
+            cur_lines.append(line)
+    if cur_lines:
+        blocks.append((cur_path, "\n".join(cur_lines)))
+
+    kept_blocks: list[str] = []
+    skipped_files: list[str] = []
+    for fpath, body in blocks:
+        is_binary = "Binary file" in body[:500] or "GIT binary patch" in body[:500]
+        if _is_noisy_diff_path(fpath) or is_binary:
+            label = fpath or "(binary/generated)"
+            if label not in skipped_files:
+                skipped_files.append(label)
+        else:
+            kept_blocks.append(body)
+
+    out_parts: list[str] = []
+    budget = max_chars
+    if status_block:
+        status_cap = min(1500, max(400, max_chars // 3))
+        if len(status_block) > status_cap:
+            status_block = status_block[:status_cap].rstrip("\n") + "\n...(状态列表已截断)"
+        out_parts.append(status_block)
+        budget -= len(status_block) + 2
+
+    skip_note = ""
+    if skipped_files:
+        shown = ", ".join(skipped_files[:8])
+        more = f" 等共 {len(skipped_files)} 个" if len(skipped_files) > 8 else f"（共 {len(skipped_files)} 个）"
+        skip_note = f"[已自动过滤锁文件/产物/二进制 Diff 细节{more}，完整列表见顶部 GIT STATUS: {shown}]"
+        budget -= len(skip_note) + 4
+
+    diff_budget = max(300, budget - len(marker) - 4)
+    packed: list[str] = []
+    used = 0
+    for blk in kept_blocks:
+        if used + len(blk) + 1 <= diff_budget:
+            packed.append(blk)
+            used += len(blk) + 1
+        else:
+            remain = diff_budget - used
+            if remain > 180:
+                packed.append(blk[:remain].rstrip("\n") + "\n...(剩余 Diff 已截断)")
+            break
+
+    if packed:
+        out_parts.append(f"{marker}\n" + "\n".join(packed))
+    if skip_note:
+        out_parts.append(skip_note)
+    elif not packed and status_block:
+        out_parts.append("(无源码正文 Diff)")
+
+    return "\n\n".join(out_parts)
+
+
 def _parse_merge_tree_conflicts(output: str) -> list[str]:
     conflicts: list[str] = []
     for raw_line in (output or "").splitlines():

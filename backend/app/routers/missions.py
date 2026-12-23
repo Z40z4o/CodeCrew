@@ -147,6 +147,7 @@ async def delete_mission(mission_id: str):
         await chief_of_staff.pause_or_stop_mission(mission_id, mode="stopped")
     with db_session() as conn:
         conn.execute("UPDATE tasks SET mission_id = '' WHERE mission_id = ?", (mission_id,))
+        conn.execute("DELETE FROM channel_agent_sessions WHERE scope = ?", (f"chief:{mission_id}",))
         conn.execute("DELETE FROM missions WHERE id = ?", (mission_id,))
     await chief_of_staff.emit_mission_deleted(detail["channel_id"], mission_id)
     return {"deleted": mission_id}
