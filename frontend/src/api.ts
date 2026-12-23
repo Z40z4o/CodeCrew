@@ -9,6 +9,7 @@ import type {
   IntegrationItem,
   IntegrationProvider,
   ManagerBot,
+  ManagerBotPromptDefaults,
   McpInfo,
   McpRegisterResult,
   MemoryCategory,
@@ -401,6 +402,7 @@ export const api = {
 
   // Phase 2: Dedicated Manager Bots (Chief of Staff Entities)
   listManagerBots: () => req<ManagerBot[]>("/api/manager-bots"),
+  getManagerPromptDefaults: () => req<ManagerBotPromptDefaults>("/api/manager-bots/prompt-defaults"),
   getManagerBot: (botId: string) => req<ManagerBot>(`/api/manager-bots/${botId}`),
   createManagerBot: (payload: {
     name: string;
@@ -411,6 +413,9 @@ export const api = {
     model?: string;
     reasoning_effort?: EffortType;
     persona_prompt?: string;
+    plan_prompt_override?: string;
+    review_prompt_override?: string;
+    pivot_prompt_override?: string;
     report_style?: ReportStyleType;
     default_autonomy_level?: AutonomyLevelType;
     default_effort_policy?: EffortPolicyType;
@@ -438,6 +443,9 @@ export const api = {
       model: string;
       reasoning_effort: EffortType;
       persona_prompt: string;
+      plan_prompt_override: string;
+      review_prompt_override: string;
+      pivot_prompt_override: string;
       report_style: ReportStyleType;
       default_autonomy_level: AutonomyLevelType;
       default_effort_policy: EffortPolicyType;

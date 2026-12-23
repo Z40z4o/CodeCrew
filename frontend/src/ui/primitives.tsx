@@ -79,7 +79,8 @@ export function Badge({
   tone = "neutral",
   className = "",
   children,
-}: {
+  ...rest
+}: React.HTMLAttributes<HTMLSpanElement> & {
   tone?: BadgeTone;
   className?: string;
   children: React.ReactNode;
@@ -87,6 +88,7 @@ export function Badge({
   return (
     <span
       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border leading-tight whitespace-nowrap shrink-0 ${BADGE_TONES[tone]} ${className}`}
+      {...rest}
     >
       {children}
     </span>

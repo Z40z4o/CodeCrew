@@ -373,6 +373,9 @@ class ManagerBotCreate(BaseModel):
     model: str = ""
     reasoning_effort: EffortType = "low"
     persona_prompt: str = Field(default="", max_length=4000)
+    plan_prompt_override: str = Field(default="", max_length=8000)
+    review_prompt_override: str = Field(default="", max_length=8000)
+    pivot_prompt_override: str = Field(default="", max_length=8000)
     report_style: ReportStyleType = "concise"
     default_autonomy_level: AutonomyLevelType = "balanced"
     default_effort_policy: EffortPolicyType = "auto"
@@ -395,6 +398,9 @@ class ManagerBotUpdate(BaseModel):
     model: Optional[str] = None
     reasoning_effort: Optional[EffortType] = None
     persona_prompt: Optional[str] = Field(default=None, max_length=4000)
+    plan_prompt_override: Optional[str] = Field(default=None, max_length=8000)
+    review_prompt_override: Optional[str] = Field(default=None, max_length=8000)
+    pivot_prompt_override: Optional[str] = Field(default=None, max_length=8000)
     report_style: Optional[ReportStyleType] = None
     default_autonomy_level: Optional[AutonomyLevelType] = None
     default_effort_policy: Optional[EffortPolicyType] = None
@@ -415,6 +421,13 @@ class ManagerBotOut(ManagerBotCreate):
     active_missions_count: int = 0
     total_missions_count: int = 0
     pending_checkpoints_count: int = 0
+
+
+class ManagerBotPromptDefaultsOut(BaseModel):
+    persona_prompt: str
+    plan_prompt: str
+    review_prompt: str
+    pivot_prompt: str
 
 
 class MissionCreateRequest(BaseModel):

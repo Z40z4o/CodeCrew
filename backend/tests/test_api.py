@@ -3590,6 +3590,189 @@ def test_phase2_global_review_p1_regressions(client: TestClient, tmp_path: Path)
         _orch.set_broadcaster(orig_broadcaster)
 
 
+def test_manager_bot_custom_stage_prompts_and_default_fallback(client: TestClient, tmp_path: Path):
+    """Verifies Manager Bots always carry built-in fixed stage prompts AND support human-editable overrides
+    (plan / review / pivot / persona) with clean fallback to defaults when cleared."""
+    import json as _json
+    from app.services.chief_of_staff_service import (
+        DEFAULT_CHIEF_PERSONA_PROMPT,
+        DEFAULT_CHIEF_PIVOT_PROMPT,
+        DEFAULT_CHIEF_PLAN_PROMPT,
+        DEFAULT_CHIEF_REVIEW_PROMPT,
+    )
+    from app.services.runners import set_mock_runner
+    from app.services.runners.base import AgentRunner, RunnerRequest, RunnerResult
+
+    # 1. Endpoint exposes built-in fixed defaults
+    r_def = client.get("/api/manager-bots/prompt-defaults")
+    assert r_def.status_code == 200
+    defs = r_def.json()
+    assert defs["persona_prompt"] == DEFAULT_CHIEF_PERSONA_PROMPT
+    assert defs["plan_prompt"] == DEFAULT_CHIEF_PLAN_PROMPT
+    assert defs["review_prompt"] == DEFAULT_CHIEF_REVIEW_PROMPT
+    assert defs["pivot_prompt"] == DEFAULT_CHIEF_PIVOT_PROMPT
+
+    ws_dir = tmp_path / "ws_prompt_override"
+    ws_dir.mkdir(parents=True, exist_ok=True)
+    client.patch("/api/agents/coder", json={"engine": "mock"})
+    ch = client.post(
+        "/api/channels",
+        json={"name": "大管家Prompt测试群", "workspace_path": str(ws_dir), "member_agent_ids": ["coder"]},
+    ).json()
+
+    # 2. Create Manager Bot with custom stage overrides
+    r_mgr = client.post(
+        "/api/manager-bots",
+        json={
+            "name": "可定制Prompt总控",
+            "engine": "mock",
+            "persona_prompt": "CUSTOM_PERSONA_RULE_V1",
+            "plan_prompt_override": "CUSTOM_PLAN_RULE_V1: 每个子任务必须带验收指标",
+            "review_prompt_override": "CUSTOM_REVIEW_RULE_V1: 重点核查空指针和错误吞没",
+            "pivot_prompt_override": "CUSTOM_PIVOT_RULE_V1: 优先保留已完成交付并追加轻量补丁",
+            "default_autonomy_level": "autonomous",
+            "subordinate_agent_ids": ["coder"],
+            "default_channel_id": ch["id"],
+        },
+    )
+    assert r_mgr.status_code == 200
+    mgr = r_mgr.json()
+    assert mgr["plan_prompt_override"].startswith("CUSTOM_PLAN_RULE_V1")
+    assert mgr["review_prompt_override"].startswith("CUSTOM_REVIEW_RULE_V1")
+    assert mgr["pivot_prompt_override"].startswith("CUSTOM_PIVOT_RULE_V1")
+
+    captured: list[tuple[str, str, str]] = []
+
+    class CapturePromptRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            if "需要将老板目标拆解" in req.prompt:
+                captured.append(("plan", req.system_prompt, req.prompt))
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps(
+                        {
+                            "summary": "定制拆解完成",
+                            "tasks": [
+                                {
+                                    "key": "p1",
+                                    "title": "实现核心模块",
+                                    "description": "完成最小闭环实现",
+                                    "assigned_to": "coder",
+                                    "effort": "low",
+                                }
+                            ],
+                        },
+                        ensure_ascii=False,
+                    ),
+                    engine="mock",
+                )
+            if "严格审查子任务交付成果" in req.prompt:
+                captured.append(("review", req.system_prompt, req.prompt))
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps({"verdict": "approve", "summary": "通过"}),
+                    engine="mock",
+                )
+            if "评估该变更影响" in req.prompt:
+                captured.append(("pivot", req.system_prompt, req.prompt))
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps(
+                        {
+                            "action": "note_only",
+                            "rationale": "记录为备注",
+                            "new_tasks": [],
+                        },
+                        ensure_ascii=False,
+                    ),
+                    engine="mock",
+                )
+            return RunnerResult(ok=True, output="coder work done", engine="mock")
+
+    set_mock_runner(CapturePromptRunner())
+
+    # 3. Mission plan + review + pivot must all receive the custom prompt overrides
+    r_m1 = client.post(
+        "/api/missions?sync=true",
+        json={
+            "title": "自定义Prompt演练",
+            "goal": "落地支付风控模块",
+            "manager_bot_id": mgr["id"],
+            "auto_start": True,
+        },
+    )
+    assert r_m1.status_code == 200
+    m1 = r_m1.json()
+    assert m1["status"] == "completed"
+
+    r_p1 = client.post(
+        f"/api/missions/{m1['id']}/pivot",
+        json={"instruction": "补充一条告警日志", "auto_resume": False},
+    )
+    assert r_p1.status_code == 200
+
+    plan_calls = [c for c in captured if c[0] == "plan"]
+    review_calls = [c for c in captured if c[0] == "review"]
+    pivot_calls = [c for c in captured if c[0] == "pivot"]
+    assert len(plan_calls) == 1
+    assert len(review_calls) == 1
+    assert len(pivot_calls) == 1
+    assert "CUSTOM_PERSONA_RULE_V1" in plan_calls[0][1]
+    assert "CUSTOM_PLAN_RULE_V1" in plan_calls[0][2]
+    assert DEFAULT_CHIEF_PLAN_PROMPT not in plan_calls[0][2]
+    assert "CUSTOM_REVIEW_RULE_V1" in review_calls[0][2]
+    assert DEFAULT_CHIEF_REVIEW_PROMPT not in review_calls[0][2]
+    assert "CUSTOM_PIVOT_RULE_V1" in pivot_calls[0][2]
+    assert DEFAULT_CHIEF_PIVOT_PROMPT not in pivot_calls[0][2]
+
+    # 4. Clearing overrides + persona back to "" seamlessly falls back to built-in fixed defaults
+    r_reset = client.patch(
+        f"/api/manager-bots/{mgr['id']}",
+        json={
+            "persona_prompt": "",
+            "plan_prompt_override": "",
+            "review_prompt_override": "",
+            "pivot_prompt_override": "",
+        },
+    )
+    assert r_reset.status_code == 200
+    reset_mgr = r_reset.json()
+    assert reset_mgr["plan_prompt_override"] == ""
+    assert reset_mgr["review_prompt_override"] == ""
+    assert reset_mgr["pivot_prompt_override"] == ""
+
+    captured.clear()
+    r_m2 = client.post(
+        "/api/missions?sync=true",
+        json={
+            "title": "默认Prompt回退演练",
+            "goal": "落地指标导出",
+            "manager_bot_id": mgr["id"],
+            "auto_start": True,
+        },
+    )
+    assert r_m2.status_code == 200
+    m2 = r_m2.json()
+    assert m2["status"] == "completed"
+
+    r_p2 = client.post(
+        f"/api/missions/{m2['id']}/pivot",
+        json={"instruction": "增加 CSV 表头", "auto_resume": False},
+    )
+    assert r_p2.status_code == 200
+
+    plan_def = [c for c in captured if c[0] == "plan"][0]
+    review_def = [c for c in captured if c[0] == "review"][0]
+    pivot_def = [c for c in captured if c[0] == "pivot"][0]
+    assert DEFAULT_CHIEF_PERSONA_PROMPT in plan_def[1]
+    assert DEFAULT_CHIEF_PLAN_PROMPT in plan_def[2]
+    assert DEFAULT_CHIEF_REVIEW_PROMPT in review_def[2]
+    assert DEFAULT_CHIEF_PIVOT_PROMPT in pivot_def[2]
+
+
+
 
 
 

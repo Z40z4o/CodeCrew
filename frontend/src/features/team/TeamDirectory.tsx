@@ -3,12 +3,16 @@ import {
   Bot,
   Brain,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Compass,
   Download,
+  FileCode2,
   MessageCircle,
   Pin,
   Plus,
   Rocket,
+  RotateCcw,
   Save,
   Search,
   Sparkles,
@@ -33,6 +37,7 @@ import type {
   EffortType,
   EngineType,
   ManagerBot,
+  ManagerBotPromptDefaults,
   MemoryCategory,
   ReportStyleType,
 } from "../../types";
@@ -56,6 +61,241 @@ import {
 } from "../../ui/primitives";
 
 const EFFORT_OPTIONS: EffortType[] = ["low", "medium", "high", "xhigh", "max"];
+
+let _cachedPromptDefaults: ManagerBotPromptDefaults | null = null;
+let _promptDefaultsPromise: Promise<ManagerBotPromptDefaults> | null = null;
+
+function useManagerPromptDefaults(active: boolean): ManagerBotPromptDefaults | null {
+  const [defaults, setDefaults] = useState<ManagerBotPromptDefaults | null>(_cachedPromptDefaults);
+  useEffect(() => {
+    if (!active || _cachedPromptDefaults) {
+      if (_cachedPromptDefaults && !defaults) setDefaults(_cachedPromptDefaults);
+      return;
+    }
+    let alive = true;
+    if (!_promptDefaultsPromise) {
+      _promptDefaultsPromise = api.getManagerPromptDefaults().then((d) => {
+        _cachedPromptDefaults = d;
+        return d;
+      });
+    }
+    _promptDefaultsPromise
+      .then((d) => {
+        if (alive) setDefaults(d);
+      })
+      .catch(() => {
+        _promptDefaultsPromise = null;
+      });
+    return () => {
+      alive = false;
+    };
+  }, [active, defaults]);
+  return defaults;
+}
+
+function normalizePromptOverride(draft: string, builtInDefault: string): string {
+  const trimmed = draft.trim();
+  const defTrimmed = builtInDefault.trim();
+  if (!trimmed || (defTrimmed && trimmed === defTrimmed)) return "";
+  return trimmed;
+}
+
+type ManagerPromptStage = "plan" | "review" | "pivot";
+
+function ManagerStagePromptsEditor({
+  defaults,
+  planDraft,
+  setPlanDraft,
+  reviewDraft,
+  setReviewDraft,
+  pivotDraft,
+  setPivotDraft,
+  defaultExpanded = true,
+  collapsible = false,
+  testIdPrefix = "mgr-prompts",
+}: {
+  defaults: ManagerBotPromptDefaults | null;
+  planDraft: string;
+  setPlanDraft: (v: string) => void;
+  reviewDraft: string;
+  setReviewDraft: (v: string) => void;
+  pivotDraft: string;
+  setPivotDraft: (v: string) => void;
+  defaultExpanded?: boolean;
+  collapsible?: boolean;
+  testIdPrefix?: string;
+}) {
+  const { tr } = useI18n();
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [stage, setStage] = useState<ManagerPromptStage>("plan");
+
+  const defPlan = defaults?.plan_prompt || "";
+  const defReview = defaults?.review_prompt || "";
+  const defPivot = defaults?.pivot_prompt || "";
+
+  const planCustom = Boolean(normalizePromptOverride(planDraft, defPlan));
+  const reviewCustom = Boolean(normalizePromptOverride(reviewDraft, defReview));
+  const pivotCustom = Boolean(normalizePromptOverride(pivotDraft, defPivot));
+  const customCount = (planCustom ? 1 : 0) + (reviewCustom ? 1 : 0) + (pivotCustom ? 1 : 0);
+
+  const stages: Array<{
+    id: ManagerPromptStage;
+    label: string;
+    hint: string;
+    value: string;
+    setValue: (v: string) => void;
+    def: string;
+    isCustom: boolean;
+  }> = [
+    {
+      id: "plan",
+      label: tr("任务拆解 (Plan)", "Planning (Plan)"),
+      hint: tr(
+        "控制大管家把大目标拆成 DAG 子任务、分派成员与设审核点的规则。",
+        "Controls how the Manager Bot decomposes goals into DAG tasks, assignees & checkpoints."
+      ),
+      value: planDraft,
+      setValue: setPlanDraft,
+      def: defPlan,
+      isCustom: planCustom,
+    },
+    {
+      id: "review",
+      label: tr("审查打回 (Review)", "Review & Reject"),
+      hint: tr(
+        "控制大管家审阅子任务 Git Diff 时何时通过、何时精准打回或升级给老板。",
+        "Controls when the Manager Bot approves, rejects with line feedback, or escalates diffs."
+      ),
+      value: reviewDraft,
+      setValue: setReviewDraft,
+      def: defReview,
+      isCustom: reviewCustom,
+    },
+    {
+      id: "pivot",
+      label: tr("中途改需求 (Pivot)", "Mid-flight Pivot"),
+      hint: tr(
+        "控制老板在执行中途追加/变更需求时，大管家如何评估影响并增改任务。",
+        "Controls how the Manager Bot triages mid-flight requirement changes without breaking done work."
+      ),
+      value: pivotDraft,
+      setValue: setPivotDraft,
+      def: defPivot,
+      isCustom: pivotCustom,
+    },
+  ];
+
+  const activeStage = stages.find((s) => s.id === stage) || stages[0];
+
+  return (
+    <div
+      data-testid={`${testIdPrefix}-section`}
+      className="rounded-xl bg-[var(--bg-inset)] border border-[var(--border)] overflow-hidden"
+    >
+      <div
+        className={`px-3.5 py-2.5 flex items-center justify-between gap-2 ${
+          collapsible ? "cursor-pointer hover:bg-[var(--bg-hover)] transition" : ""
+        }`}
+        onClick={collapsible ? () => setExpanded((v) => !v) : undefined}
+        data-testid={`${testIdPrefix}-toggle`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {collapsible ? (
+            expanded ? (
+              <ChevronDown className="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
+            )
+          ) : (
+            <FileCode2 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+          )}
+          <span className="text-[12px] font-semibold text-[var(--ink-primary)] truncate">
+            {tr("分阶段执行 Prompt（内置固定模板 · 支持随时改写）", "Stage Execution Prompts (Built-in + Editable)")}
+          </span>
+        </div>
+        <Badge tone={customCount > 0 ? "accent" : "neutral"} data-testid={`${testIdPrefix}-summary-badge`}>
+          {customCount > 0
+            ? tr(`已自定义 ${customCount}/3`, `${customCount}/3 Custom`)
+            : tr("全部使用内置默认", "All Built-in Defaults")}
+        </Badge>
+      </div>
+
+      {expanded && (
+        <div className="px-3.5 pb-3.5 pt-2 border-t border-[var(--border)] space-y-2.5">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)]">
+            {stages.map((s) => {
+              const selected = s.id === stage;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  data-testid={`${testIdPrefix}-tab-${s.id}`}
+                  onClick={() => setStage(s.id)}
+                  className={`h-7.5 px-2 rounded-md text-[11.5px] font-medium inline-flex items-center justify-center gap-1.5 transition ${
+                    selected
+                      ? "bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]"
+                      : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] border border-transparent"
+                  }`}
+                >
+                  <span className="truncate">{s.label}</span>
+                  {s.isCustom && (
+                    <span
+                      className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0"
+                      title={tr("已自定义", "Customized")}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] text-[var(--ink-secondary)] leading-snug flex-1 min-w-[200px]">
+              {activeStage.hint}
+            </p>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Badge
+                tone={activeStage.isCustom ? "accent" : "neutral"}
+                data-testid={`${testIdPrefix}-status-${activeStage.id}`}
+              >
+                {activeStage.isCustom ? tr("已自定义覆盖", "Custom Override") : tr("内置固定默认", "Built-in Default")}
+              </Badge>
+              <button
+                type="button"
+                data-testid={`${testIdPrefix}-reset-${activeStage.id}`}
+                disabled={!activeStage.isCustom && Boolean(activeStage.value.trim())}
+                onClick={() => activeStage.setValue(activeStage.def)}
+                className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 disabled:cursor-not-allowed transition"
+              >
+                <RotateCcw className="w-3 h-3" />
+                {tr("恢复默认", "Reset")}
+              </button>
+            </div>
+          </div>
+
+          <textarea
+            rows={5}
+            data-testid={`${testIdPrefix}-textarea-${activeStage.id}`}
+            value={activeStage.value}
+            onChange={(e) => activeStage.setValue(e.target.value)}
+            placeholder={tr(
+              "留空保存将自动回退到内置固定默认模板...",
+              "Leave blank to automatically inherit the built-in default template..."
+            )}
+            className={`${studioTextareaCls} font-mono text-[12px] leading-relaxed`}
+          />
+
+          <p className="text-[10.5px] text-[var(--ink-muted)] leading-snug">
+            {tr(
+              "安全保护：团队成员名单、SPEC 契约、共同记忆与严格 JSON 输出格式由系统自动拼接，改写上方规则不会破坏自动解析；清空或点击「恢复默认」即无缝切回内置模板。",
+              "Protected: team roster, SPEC, shared memory & strict JSON schema are appended automatically by backend, so editing rules here cannot break parsing."
+            )}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /* ==========================================================================
    Main Team Directory View (Manager Bots | Specialists | Shared Memory)
@@ -243,6 +483,11 @@ function ManagerBotsSection() {
               ? tr("全权推进", "Autonomous")
               : tr("关键拍板", "Balanced");
 
+          const customPromptCount =
+            (mb.plan_prompt_override?.trim() ? 1 : 0) +
+            (mb.review_prompt_override?.trim() ? 1 : 0) +
+            (mb.pivot_prompt_override?.trim() ? 1 : 0);
+
           return (
             <Card
               key={mb.id}
@@ -275,6 +520,11 @@ function ManagerBotsSection() {
                           ? `${mb.engine} · cap:${mb.default_effort_ceiling}`
                           : tr(`深度上限 ${mb.default_effort_ceiling}`, `Cap ${mb.default_effort_ceiling}`)}
                       </Badge>
+                      {customPromptCount > 0 && (
+                        <Badge tone="active" data-testid={`mgr-custom-prompt-badge-${mb.id}`}>
+                          {tr(`定制 Prompt ×${customPromptCount}`, `Custom Prompt ×${customPromptCount}`)}
+                        </Badge>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -390,6 +640,7 @@ function ManagerBotEditDrawer({
   onOpenMission: (channelId: string, missionId: string) => void;
 }) {
   const { tr } = useI18n();
+  const promptDefaults = useManagerPromptDefaults(Boolean(bot));
   const [name, setName] = useState("");
   const [title, setTitle] = useState("");
   const [avatarColor, setAvatarColor] = useState("#C85A32");
@@ -399,6 +650,9 @@ function ManagerBotEditDrawer({
   const [effort, setEffort] = useState<EffortType>("low");
   const [reportStyle, setReportStyle] = useState<ReportStyleType>("concise");
   const [personaPrompt, setPersonaPrompt] = useState("");
+  const [planPromptDraft, setPlanPromptDraft] = useState("");
+  const [reviewPromptDraft, setReviewPromptDraft] = useState("");
+  const [pivotPromptDraft, setPivotPromptDraft] = useState("");
   const [autonomy, setAutonomy] = useState<AutonomyLevelType>("balanced");
   const [effortPolicy, setEffortPolicy] = useState<EffortPolicyType>("auto");
   const [effortCeiling, setEffortCeiling] = useState<EffortType>("high");
@@ -424,7 +678,10 @@ function ManagerBotEditDrawer({
     setModel(bot.model);
     setEffort(bot.reasoning_effort || "low");
     setReportStyle(bot.report_style || "concise");
-    setPersonaPrompt(bot.persona_prompt || "");
+    setPersonaPrompt(bot.persona_prompt || promptDefaults?.persona_prompt || "");
+    setPlanPromptDraft(bot.plan_prompt_override?.trim() || promptDefaults?.plan_prompt || "");
+    setReviewPromptDraft(bot.review_prompt_override?.trim() || promptDefaults?.review_prompt || "");
+    setPivotPromptDraft(bot.pivot_prompt_override?.trim() || promptDefaults?.pivot_prompt || "");
     setAutonomy(bot.default_autonomy_level);
     setEffortPolicy(bot.default_effort_policy);
     setEffortCeiling(bot.default_effort_ceiling);
@@ -442,6 +699,24 @@ function ManagerBotEditDrawer({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bot?.id, bot?.updated_at]);
+
+  // Populate default stage prompts once defaults finish loading on first drawer open
+  useEffect(() => {
+    if (!bot || !promptDefaults) return;
+    if (!personaPrompt && !bot.persona_prompt?.trim()) {
+      setPersonaPrompt(promptDefaults.persona_prompt);
+    }
+    if (!planPromptDraft && !bot.plan_prompt_override?.trim()) {
+      setPlanPromptDraft(promptDefaults.plan_prompt);
+    }
+    if (!reviewPromptDraft && !bot.review_prompt_override?.trim()) {
+      setReviewPromptDraft(promptDefaults.review_prompt);
+    }
+    if (!pivotPromptDraft && !bot.pivot_prompt_override?.trim()) {
+      setPivotPromptDraft(promptDefaults.pivot_prompt);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [promptDefaults]);
 
   const linkedMissions = useMemo(
     () => (bot ? missions.filter((m) => m.manager_bot_id === bot.id) : []),
@@ -466,6 +741,9 @@ function ManagerBotEditDrawer({
         model: model.trim(),
         reasoning_effort: (engine === "antigravity" && extractEmbeddedEffort(model)) || effort,
         persona_prompt: personaPrompt.trim(),
+        plan_prompt_override: normalizePromptOverride(planPromptDraft, promptDefaults?.plan_prompt || ""),
+        review_prompt_override: normalizePromptOverride(reviewPromptDraft, promptDefaults?.review_prompt || ""),
+        pivot_prompt_override: normalizePromptOverride(pivotPromptDraft, promptDefaults?.pivot_prompt || ""),
         report_style: reportStyle,
         default_autonomy_level: autonomy,
         default_effort_policy: effortPolicy,
@@ -779,15 +1057,45 @@ function ManagerBotEditDrawer({
             </div>
           </div>
 
-          <label className="block space-y-1">
-            <span className="text-[11.5px] text-[var(--ink-secondary)]">{tr("管理原则与审查偏好", "Management Persona")}</span>
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px] font-medium text-[var(--ink-secondary)]">
+                {tr("管理原则与审查偏好（总控人设 Prompt）", "Management Persona Prompt")}
+              </span>
+              {promptDefaults && (
+                <button
+                  type="button"
+                  data-testid="mgr-reset-persona-btn"
+                  onClick={() => setPersonaPrompt(promptDefaults.persona_prompt)}
+                  className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--accent)] inline-flex items-center gap-1 transition"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  {tr("恢复内置人设", "Reset Persona")}
+                </button>
+              )}
+            </div>
             <textarea
               rows={3}
+              data-testid="mgr-persona-textarea"
               value={personaPrompt}
               onChange={(e) => setPersonaPrompt(e.target.value)}
+              placeholder={tr("留空保存将自动使用内置默认总控人设...", "Leave blank to use built-in default persona...")}
               className={studioTextareaCls}
             />
-          </label>
+          </div>
+
+          <ManagerStagePromptsEditor
+            defaults={promptDefaults}
+            planDraft={planPromptDraft}
+            setPlanDraft={setPlanPromptDraft}
+            reviewDraft={reviewPromptDraft}
+            setReviewDraft={setReviewPromptDraft}
+            pivotDraft={pivotPromptDraft}
+            setPivotDraft={setPivotPromptDraft}
+            defaultExpanded={true}
+            collapsible={false}
+            testIdPrefix="mgr-edit-prompts"
+          />
 
           {linkedMissions.length > 0 && (
             <div className="space-y-1.5">
@@ -867,6 +1175,10 @@ export function NewManagerBotModal() {
   const [effort, setEffort] = useState<EffortType>("low");
   const [reportStyle, setReportStyle] = useState<ReportStyleType>("concise");
   const [personaPrompt, setPersonaPrompt] = useState("");
+  const [planPromptDraft, setPlanPromptDraft] = useState("");
+  const [reviewPromptDraft, setReviewPromptDraft] = useState("");
+  const [pivotPromptDraft, setPivotPromptDraft] = useState("");
+  const promptDefaults = useManagerPromptDefaults(newManagerModal.open);
   const [autonomy, setAutonomy] = useState<AutonomyLevelType>("balanced");
   const [effortPolicy, setEffortPolicy] = useState<EffortPolicyType>("auto");
   const [effortCeiling, setEffortCeiling] = useState<EffortType>("medium");
@@ -907,12 +1219,23 @@ export function NewManagerBotModal() {
     setSubIds(agents.filter((a) => a.can_execute_code || /arch|架构/i.test(a.role_title)).map((a) => a.id));
     setDefaultChannelId(activeChannels.find((c) => Boolean(c.workspace_path?.trim()))?.id || "");
     setErr(null);
+    setPlanPromptDraft(promptDefaults?.plan_prompt || "");
+    setReviewPromptDraft(promptDefaults?.review_prompt || "");
+    setPivotPromptDraft(promptDefaults?.pivot_prompt || "");
     const p =
       MANAGER_BOT_PRESETS.find((x) => x.id === (newManagerModal.preset || "delivery")) ||
       MANAGER_BOT_PRESETS[0];
     applyPreset(p);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [newManagerModal.open, newManagerModal.preset]);
+
+  useEffect(() => {
+    if (!newManagerModal.open || !promptDefaults) return;
+    if (!planPromptDraft) setPlanPromptDraft(promptDefaults.plan_prompt);
+    if (!reviewPromptDraft) setReviewPromptDraft(promptDefaults.review_prompt);
+    if (!pivotPromptDraft) setPivotPromptDraft(promptDefaults.pivot_prompt);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [promptDefaults]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -932,6 +1255,9 @@ export function NewManagerBotModal() {
         model: model.trim(),
         reasoning_effort: (engine === "antigravity" && extractEmbeddedEffort(model)) || effort,
         persona_prompt: personaPrompt.trim(),
+        plan_prompt_override: normalizePromptOverride(planPromptDraft, promptDefaults?.plan_prompt || ""),
+        review_prompt_override: normalizePromptOverride(reviewPromptDraft, promptDefaults?.review_prompt || ""),
+        pivot_prompt_override: normalizePromptOverride(pivotPromptDraft, promptDefaults?.pivot_prompt || ""),
         report_style: reportStyle,
         default_autonomy_level: autonomy,
         default_effort_policy: effortPolicy,
@@ -1224,6 +1550,19 @@ export function NewManagerBotModal() {
             className={studioTextareaCls}
           />
         </label>
+
+        <ManagerStagePromptsEditor
+          defaults={promptDefaults}
+          planDraft={planPromptDraft}
+          setPlanDraft={setPlanPromptDraft}
+          reviewDraft={reviewPromptDraft}
+          setReviewDraft={setReviewPromptDraft}
+          pivotDraft={pivotPromptDraft}
+          setPivotDraft={setPivotPromptDraft}
+          defaultExpanded={false}
+          collapsible={true}
+          testIdPrefix="new-mgr-prompts"
+        />
 
         {err && (
           <div className="px-3 py-2 rounded-xl bg-[var(--danger-soft)] text-[var(--danger)] text-[12px]">{err}</div>

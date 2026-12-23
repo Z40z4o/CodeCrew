@@ -7,8 +7,13 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 
 from ..database import db_session, utc_now
-from ..models import ManagerBotCreate, ManagerBotOut, ManagerBotUpdate
-from ..services.chief_of_staff_service import chief_of_staff
+from ..models import (
+    ManagerBotCreate,
+    ManagerBotOut,
+    ManagerBotPromptDefaultsOut,
+    ManagerBotUpdate,
+)
+from ..services.chief_of_staff_service import chief_of_staff, get_chief_prompt_defaults
 from ..services.orchestrator import orchestrator
 
 router = APIRouter(prefix="/api/manager-bots", tags=["manager-bots"])
@@ -22,6 +27,9 @@ def _enrich_manager_bot_row(conn: Any, row: Any) -> dict[str, Any]:
     except Exception:
         d["subordinate_agent_ids"] = []
     d["default_auto_handoff"] = bool(d.get("default_auto_handoff", 1))
+    d.setdefault("plan_prompt_override", "")
+    d.setdefault("review_prompt_override", "")
+    d.setdefault("pivot_prompt_override", "")
     bid = d["id"]
     total_m = conn.execute(
         "SELECT COUNT(*) FROM missions WHERE manager_bot_id = ?",
@@ -75,6 +83,12 @@ def list_manager_bots():
         return [ManagerBotOut(**_enrich_manager_bot_row(conn, r)) for r in rows]
 
 
+@router.get("/prompt-defaults", response_model=ManagerBotPromptDefaultsOut)
+def get_manager_prompt_defaults():
+    """Returns built-in fixed default prompts used by Manager Bots when per-stage overrides are empty."""
+    return ManagerBotPromptDefaultsOut(**get_chief_prompt_defaults())
+
+
 @router.get("/{bot_id}", response_model=ManagerBotOut)
 def get_manager_bot(bot_id: str):
     with db_session() as conn:
@@ -99,11 +113,12 @@ async def create_manager_bot(body: ManagerBotCreate):
             """
             INSERT INTO manager_bots (
                 id, name, title, avatar_color, avatar_url, engine, model, reasoning_effort,
-                persona_prompt, report_style, default_autonomy_level, default_effort_policy,
+                persona_prompt, plan_prompt_override, review_prompt_override, pivot_prompt_override,
+                report_style, default_autonomy_level, default_effort_policy,
                 default_effort_ceiling, default_manual_effort, default_max_reject_per_task,
                 default_auto_handoff, default_token_budget, default_max_cycles,
                 subordinate_agent_ids_json, default_channel_id, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 bot_id,
@@ -115,6 +130,9 @@ async def create_manager_bot(body: ManagerBotCreate):
                 body.model.strip(),
                 body.reasoning_effort,
                 body.persona_prompt.strip(),
+                body.plan_prompt_override.strip(),
+                body.review_prompt_override.strip(),
+                body.pivot_prompt_override.strip(),
                 body.report_style,
                 body.default_autonomy_level,
                 body.default_effort_policy,
@@ -163,6 +181,12 @@ async def update_manager_bot(bot_id: str, body: ManagerBotUpdate):
             updates["title"] = updates["title"].strip()
         if "persona_prompt" in updates:
             updates["persona_prompt"] = updates["persona_prompt"].strip()
+        if "plan_prompt_override" in updates:
+            updates["plan_prompt_override"] = updates["plan_prompt_override"].strip()
+        if "review_prompt_override" in updates:
+            updates["review_prompt_override"] = updates["review_prompt_override"].strip()
+        if "pivot_prompt_override" in updates:
+            updates["pivot_prompt_override"] = updates["pivot_prompt_override"].strip()
         if "model" in updates:
             updates["model"] = updates["model"].strip()
         if updates:

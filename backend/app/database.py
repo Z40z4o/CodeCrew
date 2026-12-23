@@ -259,6 +259,9 @@ CREATE TABLE IF NOT EXISTS manager_bots (
     model TEXT NOT NULL DEFAULT '',
     reasoning_effort TEXT NOT NULL DEFAULT 'low',
     persona_prompt TEXT NOT NULL DEFAULT '',
+    plan_prompt_override TEXT NOT NULL DEFAULT '',
+    review_prompt_override TEXT NOT NULL DEFAULT '',
+    pivot_prompt_override TEXT NOT NULL DEFAULT '',
     report_style TEXT NOT NULL DEFAULT 'concise',
     default_autonomy_level TEXT NOT NULL DEFAULT 'balanced',
     default_effort_policy TEXT NOT NULL DEFAULT 'auto',
@@ -356,6 +359,9 @@ def init_db(db_path: Path | None = None) -> None:
         _ensure_column(conn, "channel_agent_sessions", "last_turn_input_tokens", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "channel_agent_sessions", "rules_hash", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "missions", "manager_bot_id", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "manager_bots", "plan_prompt_override", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "manager_bots", "review_prompt_override", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "manager_bots", "pivot_prompt_override", "TEXT NOT NULL DEFAULT ''")
         # Create indexes AFTER column migrations so legacy SQLite DBs upgrade cleanly
         conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_mission_id ON tasks(mission_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_missions_manager_bot_id ON missions(manager_bot_id)")

@@ -318,6 +318,9 @@ export interface ManagerBot {
   model: string;
   reasoning_effort: EffortType;
   persona_prompt: string;
+  plan_prompt_override?: string;
+  review_prompt_override?: string;
+  pivot_prompt_override?: string;
   report_style: ReportStyleType;
   default_autonomy_level: AutonomyLevelType;
   default_effort_policy: EffortPolicyType;
@@ -334,6 +337,13 @@ export interface ManagerBot {
   active_missions_count: number;
   total_missions_count: number;
   pending_checkpoints_count: number;
+}
+
+export interface ManagerBotPromptDefaults {
+  persona_prompt: string;
+  plan_prompt: string;
+  review_prompt: string;
+  pivot_prompt: string;
 }
 
 export interface MissionSummary {

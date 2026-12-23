@@ -25,6 +25,44 @@ from .workspace_service import commit_and_merge_worktree, ensure_git_repo, is_br
 
 EFFORT_ORDER = ["none", "low", "medium", "high", "xhigh", "max", "ultra"]
 
+DEFAULT_CHIEF_PERSONA_PROMPT = (
+    "你是冷静严谨的总经理助理（研发总控）。负责将老板的大目标拆解为清晰的并行/串行 DAG 子任务，"
+    "合理指派给绑定下属并在强度与预算上限内推进。严格审查每份 Diff，发现漏洞直接精准打回，"
+    "只在关键架构决策、不可逆变更或熔断时给出明确方案请老板拍板。"
+)
+
+DEFAULT_CHIEF_PLAN_PROMPT = (
+    "你是冷静、高执行力的总经理助理（任务拆解总控），按以下规则拆解任务：\n"
+    "1. 拆分 1~6 个最小闭环子任务，合理利用 `depends_on_keys` 表达依赖，能并行的尽量并行。\n"
+    "2. 编码任务指派给 `可写代码=True` 的成员；文档/审查/方案任务指派给对应专家。\n"
+    "3. 涉及不可逆改动、架构选型分歧或核心视觉/产品决策的节点，将 `requires_boss_review` 设为 `true`。\n"
+    "4. 每个任务标注合理思考强度 `effort`（low/medium/high），严格控制在预算与系统上限内，不客套不注水。"
+)
+
+DEFAULT_CHIEF_REVIEW_PROMPT = (
+    "你是严谨的工程总控审查官，负责把关每次子任务交付的 Git Diff 与验证结果：\n"
+    "1. 只有确实存在功能缺陷、漏需求、边界 Bug、安全漏洞或门禁未通过时才判 `reject`，"
+    "并在 `comments` 中给出具体到文件与行号的精准修改指令。\n"
+    "2. 遇到需求歧义、架构选型分歧或不可逆变更需要老板定夺时判 `escalate`，并提供 2~3 个明确对比方案（`options`）。\n"
+    "3. 代码符合任务目标、边界清晰且门禁通过时直接 `approve`，绝不吹毛求疵拖慢节奏，也不敷衍放行。"
+)
+
+DEFAULT_CHIEF_PIVOT_PROMPT = (
+    "你是务实的总经理助理，负责评估老板中途补充/变更指令对当前任务清单的影响：\n"
+    "1. 绝不推翻已完成的任务（done）；优先通过 `append_task` 追加增量任务或 `revise_pending` 修订尚未开始的待办任务。\n"
+    "2. 如果变更仅是补充说明/偏好约束且不影响现有任务拆解，可选 `note_only` 并用一句中文说明影响评估。\n"
+    "3. 新任务需指派给合适的团队成员并标注合理思考强度（low/medium/high）。"
+)
+
+
+def get_chief_prompt_defaults() -> dict[str, str]:
+    return {
+        "persona_prompt": DEFAULT_CHIEF_PERSONA_PROMPT,
+        "plan_prompt": DEFAULT_CHIEF_PLAN_PROMPT,
+        "review_prompt": DEFAULT_CHIEF_REVIEW_PROMPT,
+        "pivot_prompt": DEFAULT_CHIEF_PIVOT_PROMPT,
+    }
+
 
 def clamp_effort(
     requested: str,
@@ -333,6 +371,21 @@ class ChiefOfStaffService:
                     "model": m_row["model"] or "",
                     "reasoning_effort": m_row["reasoning_effort"] or "low",
                     "persona_prompt": m_row["persona_prompt"] or "",
+                    "plan_prompt_override": (
+                        m_row["plan_prompt_override"] or ""
+                        if "plan_prompt_override" in m_row.keys()
+                        else ""
+                    ),
+                    "review_prompt_override": (
+                        m_row["review_prompt_override"] or ""
+                        if "review_prompt_override" in m_row.keys()
+                        else ""
+                    ),
+                    "pivot_prompt_override": (
+                        m_row["pivot_prompt_override"] or ""
+                        if "pivot_prompt_override" in m_row.keys()
+                        else ""
+                    ),
                     "report_style": m_row["report_style"] or "concise",
                     "subordinate_agent_ids": subs,
                     "can_execute_code": 0,
@@ -355,6 +408,9 @@ class ChiefOfStaffService:
             "model": a_row["model"] or "",
             "reasoning_effort": a_row["reasoning_effort"] or "low",
             "persona_prompt": a_row["system_prompt"] or "",
+            "plan_prompt_override": "",
+            "review_prompt_override": "",
+            "pivot_prompt_override": "",
             "report_style": "concise",
             "subordinate_agent_ids": [],
             "can_execute_code": int(bool(a_row["can_execute_code"])),
@@ -394,7 +450,7 @@ class ChiefOfStaffService:
         )
         effective_system_prompt = system_prompt
         if chief_agent.get("is_manager_bot"):
-            persona = (chief_agent.get("persona_prompt") or "").strip()
+            persona = (chief_agent.get("persona_prompt") or "").strip() or DEFAULT_CHIEF_PERSONA_PROMPT
             rstyle = (chief_agent.get("report_style") or "concise").strip()
             style_hint = {
                 "executive": "汇报风格：高管极简结论优先，每条摘要控制在 1~2 句核心结果与风险。",
@@ -1311,11 +1367,13 @@ class ChiefOfStaffService:
             for t in existing_tasks
         ) or "(暂无任务)"
 
+        pivot_policy = (chief.get("pivot_prompt_override") or "").strip() or DEFAULT_CHIEF_PIVOT_PROMPT
         pivot_prompt = (
             f"【总目标】{mission_dict['title']}\n{mission_dict['goal']}\n\n"
             f"【当前任务清单】\n{tasks_text}\n\n"
             f"【团队成员】\n{roster_text}\n\n"
             f"【老板中途补充/变更指令】\n{body.instruction.strip()}\n\n"
+            f"【变更评估准则】\n{pivot_policy}\n\n"
             "请评估该变更影响，只输出一个 JSON 对象：\n"
             '{\n'
             '  "action": "append_task" | "revise_pending" | "note_only",\n'
@@ -1330,7 +1388,7 @@ class ChiefOfStaffService:
             chief,
             ch,
             pivot_prompt,
-            "你是务实的总经理助理，负责评估中途需求变更并输出严格 JSON，绝不推翻已完成任务。",
+            "严格遵循【变更评估准则】并仅输出合法 JSON，绝不附带多余废话。",
         )
         parsed = extract_json_object(raw_out) if ok else None
 
@@ -1612,18 +1670,15 @@ class ChiefOfStaffService:
         spec_ctx = get_spec_context_for_work(ch["workspace_path"] or "")
         mem_block = build_compact_memory_block(agent_id="")
 
+        plan_policy = (chief.get("plan_prompt_override") or "").strip() or DEFAULT_CHIEF_PLAN_PROMPT
         plan_prompt = (
-            f"你是本项目的总经理助理（总控 Bot），需要将老板目标拆解为清晰、可并行执行的工程/文档任务 DAG。\n\n"
+            "你是本项目的总经理助理（总控 Bot），需要将老板目标拆解为清晰、可并行执行的工程/文档任务 DAG。\n\n"
             f"【项目目标】\n标题：{mission['title']}\n详细要求：\n{mission['goal']}\n\n"
             f"【可用团队成员】\n{roster_lines}\n\n"
             + (f"{spec_ctx}\n\n" if spec_ctx else "")
             + (f"{mem_block}\n\n" if mem_block else "")
-            + "【拆解规则】\n"
-            "1. 拆分 1~6 个最小闭环子任务，合理利用 `depends_on_keys` 表达依赖，能并行的尽量并行。\n"
-            "2. 编码任务指派给 `可写代码=True` 的成员；文档/审查/方案任务指派给对应专家。\n"
-            "3. 涉及不可逆改动、架构选型分歧或核心视觉/产品决策的节点，将 `requires_boss_review` 设为 `true`。\n"
-            f"4. 每个任务标注建议思考强度 `effort`（low/medium/high，将被系统自动限制在上限 `{mission['effort_ceiling']}` 内）。\n\n"
-            "请严格只输出一个 JSON 对象，不要多余废话：\n"
+            + f"【拆解规则与策略（系统自动将 effort 限制在上限 `{mission['effort_ceiling']}` 内）】\n{plan_policy}\n\n"
+            "【输出格式契约（系统自动校验，请严格只输出一个 JSON 对象，不要多余废话）】\n"
             '{\n'
             '  "summary": "2~3 句话概括整体拆解思路与里程碑",\n'
             '  "tasks": [\n'
@@ -1645,7 +1700,7 @@ class ChiefOfStaffService:
             chief,
             ch,
             plan_prompt,
-            "你是冷静、高执行力的总经理助理。只输出合法 JSON 任务规划，不客套不注水。",
+            "严格遵循【拆解规则与策略】并只输出合法 JSON 任务规划，不客套不注水。",
         )
         parsed = extract_json_object(raw_out) if ok else None
         raw_tasks = parsed.get("tasks") if isinstance(parsed, dict) else None
@@ -1872,6 +1927,7 @@ class ChiefOfStaffService:
 
         # 3. Chief autonomous code & deliverable review
         handoff = task.get("handoff") or {}
+        review_policy = (chief.get("review_prompt_override") or "").strip() or DEFAULT_CHIEF_REVIEW_PROMPT
         review_prompt = (
             f"请作为总经理助理严格审查子任务交付成果：\n"
             f"任务：{task['title']} ({tid})\n"
@@ -1880,7 +1936,8 @@ class ChiefOfStaffService:
             f"改动文件：{', '.join(handoff.get('changed_files') or []) or '无'}\n"
             f"Agent 总结：{str(handoff.get('risks') or '')[:600]}\n\n"
             f"Git Diff 节选：\n{(task.get('git_diff') or '(无)')[:7000]}\n\n"
-            "仅输出严格 JSON：\n"
+            f"【审查与打回准则】\n{review_policy}\n\n"
+            "【输出格式契约（系统自动校验，仅输出严格 JSON）】\n"
             '{\n'
             '  "verdict": "approve" | "reject" | "escalate",\n'
             '  "summary": "一句核心评审结论",\n'
@@ -1894,7 +1951,7 @@ class ChiefOfStaffService:
             chief,
             ch,
             review_prompt,
-            "你是严谨的工程总控审查官。只有确实存在缺陷/漏需求时才 reject；需求存在歧义需老板定夺时 escalate；其余 approve。只输出 JSON。",
+            "严格遵循【审查与打回准则】并仅输出合法 JSON。",
         )
         parsed = extract_json_object(raw_out) if ok else None
         verdict = str((parsed or {}).get("verdict") or "").strip().lower()
