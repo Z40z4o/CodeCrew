@@ -47,6 +47,7 @@ export function FlowTab({ channel }: { channel: Channel }) {
   const { isPro } = useTheme();
   const {
     tasks,
+    missions,
     agents,
     agentMap,
     liveLogs,
@@ -96,22 +97,22 @@ export function FlowTab({ channel }: { channel: Channel }) {
   useEffect(() => {
     setPreflight(null);
     setRejectNote("");
-  }, [selectedTask?.id]);
+  }, [selectedTask?.id, selectedTask?.candidate_sha, selectedTask?.status]);
 
-  // Sibling Race tasks (matching `[Race A/B]` prefix)
-  const raceSibling = useMemo(() => {
-    if (!selectedTask) return null;
-    const m = selectedTask.title.match(/^\[(?:赛马|Race)\s+[AB]\]\s*(.+)$/i);
-    if (!m) return null;
-    const base = m[1].trim();
-    return (
-      tasks.find(
-        (t) =>
-          t.id !== selectedTask.id &&
-          t.title.replace(/^\[(?:赛马|Race)\s+[AB]\]\s*/i, "").trim() === base
-      ) || null
-    );
-  }, [selectedTask, tasks]);
+  const raceSibling = selectedTask?.race_group_id
+    ? tasks.find(t => t.id !== selectedTask.id && t.race_group_id === selectedTask.race_group_id)
+    : undefined;
+  const locked = Boolean(selectedTask?.mission_id || selectedTask?.status === "done" || selectedTask?.race_outcome === "archived");
+  const approve = async (task: TaskItem, merge: boolean) => {
+    setBusyTask(true);
+    try {
+      await api.reviewTask(task.id, merge ? "approve_merge" : "approve", tr("验收通过", "Approved"),
+        { candidate_sha: task.candidate_sha });
+      await refreshAll();
+      pushToast(merge ? tr("已合入 ", "Merged into ") + task.target_branch : tr("已验收，保留分支", "Approved, branch retained"), "success");
+    } catch (e) { pushToast(String(e), "danger"); }
+    finally { setBusyTask(false); }
+  };
 
   const openCreateModal = () => {
     setNewAssignee(coders[0]?.id || agents[0]?.id || "");
@@ -155,22 +156,10 @@ export function FlowTab({ channel }: { channel: Channel }) {
     if (!raceTitle.trim() || !targetA || !targetB || raceLaunching) return;
     setRaceLaunching(true);
     try {
-      const [tA, tB] = await Promise.all([
-        api.createTask({
-          channel_id: channel.id,
-          title: `[赛马 A] ${raceTitle.trim()}`,
-          description: raceDesc.trim() || raceTitle.trim(),
-          assigned_to_agent_id: targetA,
-          auto_run: true,
-        }),
-        api.createTask({
-          channel_id: channel.id,
-          title: `[赛马 B] ${raceTitle.trim()}`,
-          description: raceDesc.trim() || raceTitle.trim(),
-          assigned_to_agent_id: targetB,
-          auto_run: true,
-        }),
-      ]);
+      const [tA, tB] = await api.createRace({
+        channel_id: channel.id, title: raceTitle.trim(), description: raceDesc.trim(),
+        agent_a: targetA, agent_b: targetB
+      });
       setShowRace(false);
       setRaceTitle("");
       setRaceDesc("");
@@ -219,7 +208,7 @@ export function FlowTab({ channel }: { channel: Channel }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {tasks.some((t) => t.status === "todo") && (
+          {tasks.some((t) => t.status === "todo" && !t.mission_id) && (
             <Button
               size="xs"
               variant="secondary"
@@ -384,7 +373,7 @@ export function FlowTab({ channel }: { channel: Channel }) {
                         <Button
                           size="xs"
                           variant="primary"
-                          disabled={busyTask}
+                          disabled={busyTask || locked}
                           onClick={async () => {
                             setBusyTask(true);
                             try {
@@ -405,7 +394,7 @@ export function FlowTab({ channel }: { channel: Channel }) {
                       <Button
                         size="xs"
                         variant="secondary"
-                        disabled={busyTask || selectedTask.status === "running"}
+                        disabled={busyTask || locked || selectedTask.status !== "in_review" || !channel.quality_gates?.length}
                         onClick={async () => {
                           setBusyTask(true);
                           try {
@@ -477,9 +466,33 @@ export function FlowTab({ channel }: { channel: Channel }) {
                     </div>
                   </div>
 
+                  {selectedTask.mission_id && <Badge tone="neutral">{tr("由大管家调度，请到托管页审批", "Managed in Autopilot")}</Badge>}
+                  {selectedTask.race_outcome && <Badge tone="neutral">{selectedTask.race_outcome === "winner" ? tr("已选用", "Winner") : tr("未选用 · 已归档", "Archived")}</Badge>}
+                  {selectedTask.target_branch && (
+                    <div className="text-xs font-mono text-[var(--ink-secondary)] break-all">
+                      {tr("基线 ", "Base ")}{selectedTask.base_sha?.slice(0,10)} · {tr("候选 ", "Candidate ")}{selectedTask.candidate_sha?.slice(0,10) || "—"} → {selectedTask.target_branch}
+                    </div>
+                  )}
+                  {selectedTask.depends_on?.map(id => {
+                    const dep = tasks.find(t => t.id === id);
+                    return <button className="block text-xs underline" key={id} onClick={()=>setSelectedTaskId(id)}>
+                      {dep?.title || id} · {dep?.status === "done" ? tr("已批准", "Approved") : dep?.status === "in_review" ? tr("待批准，合并前需确认", "Approval needed before merge") : tr("等待上游", "Waiting for upstream")} {dep?.candidate_sha?.slice(0,10)}
+                    </button>;
+                  })}
                   {/* Race Mode sibling quick switch */}
                   {raceSibling && (
                     <div className="p-2.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                      <div className="w-full grid gap-1">
+                        {[selectedTask,raceSibling].sort((a,b)=>(a.race_slot||"").localeCompare(b.race_slot||"")).map(t=>(
+                          <div key={t.id} className="flex flex-wrap gap-x-3 gap-y-1">
+                            <b>{t.race_slot} · {agentMap.get(t.assigned_to_agent_id)?.name}</b>
+                            <span>{t.handoff?.changed_files?.length ?? 0} {tr("个文件","files")}</span>
+                            <span>{t.gate_results?.length ? t.gate_results.filter(g=>g.ok).length+"/"+t.gate_results.length+" "+tr("检查通过","checks passed") : tr("无检查结果","No checks")}</span>
+                            <span>{t.handoff?.duration_ms == null ? "—" : (t.handoff.duration_ms/1000).toFixed(1)+" s"}</span>
+                            <span>{((t.handoff?.input_tokens||0)+(t.handoff?.output_tokens||0)).toLocaleString()} tok</span>
+                          </div>
+                        ))}
+                      </div>
                       <span className="font-medium text-[var(--accent)] inline-flex items-center gap-1.5">
                         <Flag className="w-3.5 h-3.5" />
                         {tr(`赛马对比组：另一路「${raceSibling.title}」(${raceSibling.status})`, `Race sibling: "${raceSibling.title}" (${raceSibling.status})`)}
@@ -508,32 +521,26 @@ export function FlowTab({ channel }: { channel: Channel }) {
                     </div>
                   )}
 
+                  {selectedTask.status === "done" && selectedTask.candidate_sha &&
+                    (!selectedTask.mission_id || missions.some(m=>m.id===selectedTask.mission_id && m.status==="completed")) && (
+                    <Button size="xs" variant="secondary" disabled={busyTask} onClick={async()=>{
+                      setBusyTask(true);
+                      try {
+                        const result = await api.mergeApproved(selectedTask.id, selectedTask.candidate_sha!);
+                        pushToast(result.summary, "success");
+                        await refreshAll();
+                      } catch (e) {pushToast(String(e),"danger");}
+                      finally {setBusyTask(false);}
+                    }}>{tr("合入已批准版本到 ", "Merge approved revision into ")}{selectedTask.target_branch}</Button>
+                  )}
                   {/* Quick Approve / Merge / Reject Bar */}
-                  {selectedTask.status !== "running" && (
+                  {!locked && selectedTask.status === "in_review" && selectedTask.candidate_sha && (
                     <div className="p-3 rounded-xl bg-[var(--bg-inset)] border border-[var(--border)] flex flex-wrap items-center gap-2">
-                      <Button
-                        size="xs"
-                        variant="primary"
-                        disabled={busyTask}
-                        onClick={async () => {
-                          setBusyTask(true);
-                          try {
-                            await api.reviewTask(
-                              selectedTask.id,
-                              selectedTask.branch_name ? "approve_merge" : "approve",
-                              tr("验收通过", "Approved")
-                            );
-                            await refreshAll();
-                            pushToast(tr("已验收通过并合入主分支", "Approved & merged"), "success");
-                          } catch (e) {
-                            pushToast(String(e), "danger");
-                          } finally {
-                            setBusyTask(false);
-                          }
-                        }}
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        {selectedTask.branch_name ? tr("验收并合并主干", "Approve & Merge") : tr("标记验收通过", "Approve")}
+                      <Button size="xs" variant="primary" disabled={busyTask} onClick={()=>approve(selectedTask,true)}>
+                        <CheckCircle2 className="w-3.5 h-3.5" />{tr("验收并合入 ", "Approve & merge into ")}{selectedTask.target_branch}
+                      </Button>
+                      <Button size="xs" variant="secondary" disabled={busyTask} onClick={()=>approve(selectedTask,false)}>
+                        {tr("仅验收，保留分支", "Approve only")}
                       </Button>
                       <input
                         value={rejectNote}
@@ -548,7 +555,7 @@ export function FlowTab({ channel }: { channel: Channel }) {
                         onClick={async () => {
                           setBusyTask(true);
                           try {
-                            await api.reviewTask(selectedTask.id, "reject", rejectNote.trim(), { auto_rerun: true });
+                            await api.reviewTask(selectedTask.id, "reject", rejectNote.trim(), { auto_rerun: true, candidate_sha: selectedTask.candidate_sha });
                             setRejectNote("");
                             await refreshAll();
                             pushToast(tr("已打回并自动重跑", "Rejected & re-running"), "info");
@@ -592,10 +599,11 @@ export function FlowTab({ channel }: { channel: Channel }) {
                       key={selectedTask.id}
                       rawDiff={selectedTask.git_diff}
                       existingComments={selectedTask.review_comments}
-                      disabled={selectedTask.status === "running"}
+                      disabled={locked || selectedTask.status === "running"}
                       onSubmitReject={async (comments, summary, autoRerun) => {
                         try {
                           await api.reviewTask(selectedTask.id, "reject", summary || tr("请按行级批注修复", "Fix inline comments"), {
+                            candidate_sha: selectedTask.candidate_sha,
                             comments,
                             auto_rerun: autoRerun,
                           });
@@ -739,7 +747,7 @@ export function FlowTab({ channel }: { channel: Channel }) {
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
             <Button variant="ghost" onClick={() => setShowRace(false)}>{tr("取消", "Cancel")}</Button>
-            <Button type="submit" variant="primary" disabled={!raceTitle.trim() || raceLaunching}>
+            <Button type="submit" variant="primary" disabled={!raceTitle.trim() || raceLaunching || raceA === raceB}>
               <Flag className="w-3.5 h-3.5" />
               {raceLaunching ? tr("启动中...", "Launching...") : tr("同时开跑", "Start Race")}
             </Button>

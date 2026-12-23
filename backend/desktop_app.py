@@ -16,7 +16,13 @@ BACKEND_DIR = Path(__file__).resolve().parent
 if not IS_FROZEN:
     if str(BACKEND_DIR) not in sys.path:
         sys.path.insert(0, str(BACKEND_DIR))
+    sys.argv[0] = str(Path(sys.argv[0]).resolve())
     os.chdir(str(BACKEND_DIR))
+elif sys.platform == "win32":
+    home = Path(os.environ["LOCALAPPDATA"]) / "CodeCrewFixed"
+    for key, relative in {"DATA_DIR":"data", "DB_PATH":"data/company.db",
+                          "PROJECTS_ROOT":"workspaces", "DRIVE_ROOT":"drive-sync"}.items():
+        os.environ.setdefault("ACH_" + key, str(home / relative))
 
 
 def _resolve_early_log_path() -> Path:
@@ -159,6 +165,7 @@ def main() -> int:
         default="",
         help="Optional output path to record check status (useful for windowed --noconsole builds).",
     )
+    parser.add_argument("--check-server", action="store_true", help="Test the embedded HTTP server without loading the native GUI.")
     args = parser.parse_args()
 
     dist_index = FRONTEND_DIST_DIR / "index.html"
@@ -169,9 +176,9 @@ def main() -> int:
         )
         return 1
 
-    window_title = "AI Company Hub · AI 虚拟公司工作台"
+    window_title = "CodeCrew · AI 研发团队工作台"
     mutex = None
-    if not args.check and sys.platform == "win32":
+    if not (args.check or args.check_server) and sys.platform == "win32":
         import ctypes
 
         try:
@@ -179,7 +186,7 @@ def main() -> int:
         except Exception:
             pass
         mutex = ctypes.windll.kernel32.CreateMutexW(
-            None, False, "Local\\AI_Company_Hub_Desktop_SingleInstance"
+            None, False, "Local\\CodeCrewFixed_Desktop_SingleInstance"
         )
         if ctypes.windll.kernel32.GetLastError() == 183:
             hwnd = ctypes.windll.user32.FindWindowW(None, window_title)
@@ -193,22 +200,37 @@ def main() -> int:
     port = _pick_port(18420)
     config = uvicorn.Config(fastapi_app, host="127.0.0.1", port=port, log_config=None)
     server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, daemon=True)
+    def run_server():
+        import asyncio
+        async def serve():
+            loop = asyncio.get_running_loop()
+            def handle_error(loop, context):
+                exc = context.get("exception")
+                if (isinstance(exc, ConnectionResetError) and getattr(exc, "winerror", None) == 10054
+                        and "_call_connection_lost" in context.get("message", "")):
+                    return  # Peer already closed this socket during transport teardown.
+                loop.default_exception_handler(context)
+            loop.set_exception_handler(handle_error)
+            await server.serve()
+        asyncio.run(serve())
+    thread = threading.Thread(target=run_server, daemon=True)
     thread.start()
 
     base_url = f"http://127.0.0.1:{port}"
     set_active_server_url(base_url)
     try:
         _wait_for_ready(f"{base_url}/api/channels")
-        if args.check:
-            import webview  # noqa: F401,E402
+        if args.check or args.check_server:
+            if args.check:
+                import webview  # noqa: F401,E402
 
             with _urlopen_local(f"{base_url}/", timeout=3.0) as resp:
                 html = resp.read().decode("utf-8", errors="replace")
                 assert resp.status == 200 and '<div id="root">' in html
             with _urlopen_local(f"{base_url}/api/channels", timeout=3.0) as resp:
                 assert resp.status == 200
-            line = f"DESKTOP_CHECK_OK url={base_url} data_dir={DATA_DIR}"
+            label = "DESKTOP_CHECK_OK" if args.check else "SERVER_CHECK_OK"
+            line = f"{label} url={base_url} data_dir={DATA_DIR}"
             if args.check_file:
                 out_p = Path(args.check_file)
                 out_p.parent.mkdir(parents=True, exist_ok=True)

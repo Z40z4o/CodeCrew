@@ -97,6 +97,13 @@ CREATE TABLE IF NOT EXISTS messages (
     FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS pending_turns (
+    id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    trigger_text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY,
     channel_id TEXT NOT NULL,
@@ -345,6 +352,11 @@ def init_db(db_path: Path | None = None) -> None:
         _ensure_column(conn, "tasks", "planned_effort", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "tasks", "reject_count", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "tasks", "handoff_count", "INTEGER NOT NULL DEFAULT 0")
+        for col in ("candidate_sha", "target_branch", "base_sha", "checked_policy", "race_group_id", "race_slot", "race_outcome"):
+            _ensure_column(conn, "tasks", col, "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "tasks", "dep_shas_json", "TEXT NOT NULL DEFAULT '{}'")
+        for col in ("mission_id", "task_id", "run_id"):
+            _ensure_column(conn, "usage_logs", col, "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "tasks", "deliverable_type", "TEXT NOT NULL DEFAULT 'code'")
         _ensure_column(conn, "user_memories", "agent_id", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "usage_logs", "cache_read_tokens", "INTEGER NOT NULL DEFAULT 0")
@@ -362,6 +374,8 @@ def init_db(db_path: Path | None = None) -> None:
         _ensure_column(conn, "manager_bots", "plan_prompt_override", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "manager_bots", "review_prompt_override", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "manager_bots", "pivot_prompt_override", "TEXT NOT NULL DEFAULT ''")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_race ON tasks(race_group_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_mission ON usage_logs(mission_id, mode, id)")
         # Create indexes AFTER column migrations so legacy SQLite DBs upgrade cleanly
         conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_mission_id ON tasks(mission_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_missions_manager_bot_id ON missions(manager_bot_id)")

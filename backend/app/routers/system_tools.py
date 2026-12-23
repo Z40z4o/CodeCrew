@@ -92,9 +92,9 @@ def _normalize_local_path(raw_path: str, channel_id: str = "") -> Path:
     if not text:
         raise HTTPException(400, "缺少文件路径")
     # Strip markdown line-anchor suffixes like #L10-L20
-    text = text.split("#", 1)[0].strip()
+    text = re.sub(r"#L\d+(?:-L?\d+)?$", "", text).strip()
     if text.lower().startswith("file://"):
-        parsed = urllib.parse.urlparse(text)
+        parsed = urllib.parse.urlparse(text, allow_fragments=False)
         decoded = urllib.parse.unquote(parsed.path or "")
         netloc = urllib.parse.unquote(parsed.netloc or "")
         if sys.platform == "win32":

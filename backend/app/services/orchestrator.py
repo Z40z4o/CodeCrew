@@ -6,6 +6,7 @@ import json
 import re
 import time
 import uuid
+from pathlib import Path
 from typing import Any, Callable, Coroutine, Optional
 
 from ..config import get_hub_mcp_url
@@ -17,6 +18,7 @@ from .context_manager import (
     compute_session_rules_state,
     estimate_tokens,
 )
+from . import delivery
 from .integration_service import notify_external_webhooks
 from .memory_service import maybe_extract_habit_from_user_message
 from .quality_gate_service import run_quality_gates
@@ -26,7 +28,7 @@ from .runners.base import RunnerRequest, RunnerResult
 from .runners.claude_code_runner import parse_claude_stream_event
 from .sandbox_service import dispatch_remote_sandbox, run_docker_check
 from .spec_service import get_spec_context_for_work
-from .workspace_service import capture_worktree_diff, filter_diff_for_llm, prepare_task_worktree
+from .workspace_service import capture_worktree_diff, filter_diff_for_llm
 
 _DIFF_FILE_RE = re.compile(r"^(?:M|A|D|R\d*|\?\?)\s+(.+)$", re.MULTILINE)
 _DIFF_HEADER_RE = re.compile(r'^diff --git "?a/(.+?)"? "?b/(.+?)"?$')
@@ -81,7 +83,7 @@ def _build_handoff_packet(
     else:
         verification = "未配置自动门禁（仅模型自述验证）"
 
-    summary = (res_output or res_error or "").replace("[TASK_DONE]", "").replace("[CONTINUE]", "").strip()
+    summary = ((res_error if new_status == "blocked" else "") or res_output or res_error or "").replace("[TASK_DONE]", "").replace("[CONTINUE]", "").strip()
     risks = summary[:600] if summary else "无额外补充说明"
     if new_status == "blocked":
         next_action = "门禁或执行未通过，请查看失败摘要并修复后重跑，或开启持续模式自动修复。"
@@ -437,7 +439,7 @@ class ChannelOrchestrator:
         return lock
 
     def _get_git_lock(self, workspace_path: str) -> asyncio.Lock:
-        key = workspace_path.lower().strip() or "__default__"
+        key = str(Path(workspace_path).resolve()).casefold() if workspace_path else "__default__"
         lock = self._git_locks.get(key)
         if lock is None:
             lock = asyncio.Lock()
@@ -667,7 +669,37 @@ class ChannelOrchestrator:
                     return m["id"]
         return candidates[0]["id"]
 
+    def recover_incomplete(self):
+        # Single desktop server. Do not repeat potentially billable CLI calls after a crash.
+        with db_session() as conn:
+            now = utc_now()
+            conn.execute("""UPDATE tasks SET status='blocked', candidate_sha='', updated_at=?,
+                            cli_logs=cli_logs || ? WHERE status='running'""",
+                         (now, "\n上次运行中断，请核对工作树后手动重试。"))
+            conn.execute("""UPDATE missions SET status='paused',updated_at=?,last_error=?
+                            WHERE status IN ('running','planning')""",
+                         (now, "上次运行中断，请核对进度后手动恢复。"))
+            for row in conn.execute("SELECT * FROM pending_turns ORDER BY created_at").fetchall():
+                conn.execute("""INSERT INTO messages(channel_id,sender_type,sender_id,sender_name,content,created_at)
+                                VALUES(?, 'system','system','CodeCrew',?,?)""",
+                             (row["channel_id"], "排队消息未确认完成，请核对后按需重发，已避免自动重复调用。\n"+row["trigger_text"], now))
+            conn.execute("DELETE FROM pending_turns")
+
+    def _queue_turn(self, channel_id, queue, turn):
+        turn["pending_id"] = uuid.uuid4().hex
+        with db_session() as conn:
+            conn.execute("INSERT INTO pending_turns VALUES(?,?,?,?)",
+                         (turn["pending_id"], channel_id, turn["trigger_text"], utc_now()))
+        queue.append(turn)
+
+    def _ack_turn(self, turn):
+        if turn.get("pending_id"):
+            with db_session() as conn:
+                conn.execute("DELETE FROM pending_turns WHERE id=?", (turn["pending_id"],))
+
     def stop_channel(self, channel_id: str) -> bool:
+        with db_session() as conn:
+            conn.execute("DELETE FROM pending_turns WHERE channel_id=?", (channel_id,))
         stopped = False
         if self._queued_messages.pop(channel_id, None):
             stopped = True
@@ -707,7 +739,7 @@ class ChannelOrchestrator:
         """Starts a group discussion loop or queues a trigger turn cleanly with status broadcast (used by MCP/external bridges)."""
         if self.is_running(channel_id):
             q = self._queued_messages.setdefault(channel_id, [])
-            q.append(
+            self._queue_turn(channel_id, q,
                 {
                     "trigger_text": trigger_text,
                     "override_agent_id": override_agent_id,
@@ -1008,7 +1040,7 @@ class ChannelOrchestrator:
         if self.is_running(channel_id):
             if not interrupt and not wait_for_completion:
                 q = self._queued_messages.setdefault(channel_id, [])
-                q.append(
+                self._queue_turn(channel_id, q,
                     {
                         "trigger_text": content,
                         "override_agent_id": override_agent_id,
@@ -1053,10 +1085,10 @@ class ChannelOrchestrator:
             image_paths=image_paths or [],
             stop_ev=stop_ev,
         )
+        running = asyncio.create_task(coro)
+        self._running_tasks[channel_id] = running
         if wait_for_completion:
-            await coro
-        else:
-            self._running_tasks[channel_id] = asyncio.create_task(coro)
+            await running
 
         return user_msg
 
@@ -1528,6 +1560,7 @@ class ChannelOrchestrator:
                         image_paths=queued["image_paths"],
                         stop_ev=stop_ev,
                     )
+                    self._ack_turn(queued)
                 return result_msg
             except asyncio.CancelledError:
                 return err_msg
@@ -1539,6 +1572,7 @@ class ChannelOrchestrator:
                 )
                 if is_current:
                     self._queued_messages.pop(channel_id, None)
+                    self._running_tasks.pop(channel_id, None)
                     await self.emit(channel_id, "status", {"running": False, "queued_count": 0, "detail": "idle"})
 
         task = asyncio.create_task(_run_retry())
@@ -1571,6 +1605,7 @@ class ChannelOrchestrator:
         }
         try:
             while pending_turn is not None and not stop_ev.is_set():
+                current_turn = pending_turn
                 cur_trigger = pending_turn["trigger_text"]
                 cur_override_agent = pending_turn["override_agent_id"]
                 cur_override_engine = pending_turn["override_engine"]
@@ -1592,6 +1627,7 @@ class ChannelOrchestrator:
                     stop_ev=stop_ev,
                 )
 
+                self._ack_turn(current_turn)
                 # Drain any messages queued by the boss while agents were busy
                 q = self._queued_messages.get(channel_id)
                 if q and not stop_ev.is_set():
@@ -1615,6 +1651,7 @@ class ChannelOrchestrator:
             )
             if is_current:
                 self._queued_messages.pop(channel_id, None)
+                self._running_tasks.pop(channel_id, None)
                 await self.emit(channel_id, "status", {"running": False, "queued_count": 0, "detail": "idle"})
 
     async def _run_single_discussion_cycle(
@@ -1903,7 +1940,9 @@ class ChannelOrchestrator:
         persistent_mode: bool = False,
         max_iterations: int = 5,
         force: bool = False,
+        mission_owner: str = "",
     ) -> dict[str, Any]:
+        run_id = uuid.uuid4().hex
         with db_session() as conn:
             task = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
             if not task:
@@ -1912,6 +1951,18 @@ class ChannelOrchestrator:
             agent = conn.execute("SELECT * FROM agents WHERE id = ?", (task["assigned_to_agent_id"],)).fetchone()
             if not ch or not agent:
                 raise ValueError("Channel or target agent missing")
+            if task["mission_id"] != mission_owner:
+                raise ValueError("请从托管审批流程操作")
+            if mission_owner:
+                m = conn.execute("SELECT status FROM missions WHERE id=?", (mission_owner,)).fetchone()
+                pending = conn.execute("""SELECT 1 FROM mission_checkpoints WHERE mission_id=? AND status='pending'
+                        AND (task_id=? OR (blocking=1 AND COALESCE(task_id,'')=''))""", (mission_owner,task_id)).fetchone()
+                if not m or m["status"] != "running" or pending or task["status"] != "todo":
+                    raise ValueError("托管任务尚未获得调度许可")
+            if task["race_outcome"] == "archived":
+                raise ValueError("该方案已归档")
+            if task_id in self._running_work_tasks or task["status"] in ("done", "running"):
+                raise ValueError("任务已完成或正在运行")
 
         if not force:
             unmet = self.get_unmet_dependencies(task_id)
@@ -1929,7 +1980,7 @@ class ChannelOrchestrator:
             self._running_work_tasks[task_id] = cur_work_task
         try:
             async with self._get_git_lock(workspace_path):
-                branch_name, worktree_path = prepare_task_worktree(workspace_path, task_id)
+                branch_name, worktree_path = delivery.prepare(task, workspace_path)
             model_to_use = override_model if (override_model is not None and override_model != "") else agent["model"]
             effort_to_use = override_effort or agent["reasoning_effort"] or "medium"
             now = utc_now()
@@ -1977,6 +2028,7 @@ class ChannelOrchestrator:
             self._task_stop_events[task_id] = task_stop_ev
             total_iters = max(1, min(int(max_iterations), 12)) if persistent_mode else 1
 
+            candidate = ""
             res = None
             git_diff = ""
             gate_results: list[dict[str, Any]] = []
@@ -1986,6 +2038,7 @@ class ChannelOrchestrator:
             total_turn_in = 0
             total_turn_out = 0
             total_turn_cache = 0
+            total_duration = 0
             iters_done = 0
             stopped_by_user = False
             injected_comment_sigs: set[str] = set()
@@ -2035,7 +2088,7 @@ class ChannelOrchestrator:
                     spec_block = ""  # Handled via `work_rules_delta` (0 tokens when SPEC unchanged; compact diff when changed)
                     work_sys_prompt = agent["system_prompt"]
                 else:
-                    spec_ctx = get_spec_context_for_work(workspace_path)
+                    spec_ctx = get_spec_context_for_work(workspace_path, max_chars=2**31)
                     spec_block = f"{spec_ctx}\n\n" if spec_ctx else ""
                     work_rules_state = compute_session_rules_state(
                         task["channel_id"], agent, workspace_path=workspace_path
@@ -2152,6 +2205,7 @@ class ChannelOrchestrator:
                                 res, est_in, prev_session_id, prev_cum_in, prev_cum_out, prev_cum_cache
                             )
                         )
+                        total_duration += res.duration_ms or 0
                         total_turn_in += turn_in
                         total_turn_out += turn_out
                         total_turn_cache += turn_cache
@@ -2202,8 +2256,8 @@ class ChannelOrchestrator:
                                 INSERT INTO usage_logs (
                                     channel_id, agent_id, engine, model, effort, mode,
                                     est_input_tokens, est_output_tokens, cache_read_tokens,
-                                    duration_ms, created_at
-                                ) VALUES (?, ?, ?, ?, ?, 'work', ?, ?, ?, ?, ?)
+                                    duration_ms, created_at, mission_id, task_id, run_id
+                                ) VALUES (?, ?, ?, ?, ?, 'work', ?, ?, ?, ?, ?, ?, ?, ?)
                                 """,
                                 (
                                     task["channel_id"],
@@ -2215,7 +2269,7 @@ class ChannelOrchestrator:
                                     turn_out,
                                     turn_cache,
                                     res.duration_ms,
-                                    utc_now(),
+                                    utc_now(), mission_owner, task_id, run_id,
                                 ),
                             )
 
@@ -2224,10 +2278,13 @@ class ChannelOrchestrator:
                         if res.error:
                             final_logs_parts.append(f"[ERROR] {res.error}")
 
-                        git_diff = capture_worktree_diff(worktree_path, workspace_path)
                         if not res.ok:
+                            git_diff = capture_worktree_diff(worktree_path, workspace_path)
                             break
 
+                        candidate = delivery.freeze(workspace_path, branch_name, worktree_path)
+                        git_diff = capture_worktree_diff(worktree_path, workspace_path)
+                        sb_ok, sb_out = True, ""
                         if sandbox_mode == "docker_sandbox":
                             sb_ok, sb_out = await run_docker_check(
                                 worktree_path,
@@ -2236,13 +2293,20 @@ class ChannelOrchestrator:
                             final_logs_parts.append(f"\n[Docker Sandbox ok={sb_ok}]\n{sb_out}")
                         elif sandbox_mode == "remote_sandbox":
                             endpoint = ch["sandbox_endpoint"] if "sandbox_endpoint" in ch.keys() else ""
-                            if endpoint:
+                            if not endpoint:
+                                sb_ok, sb_out = False, "未配置远程检查地址"
+                            else:
                                 sb_ok, sb_out = await dispatch_remote_sandbox(
                                     endpoint,
                                     {"task_id": task_id, "branch": branch_name, "diff_len": len(git_diff)},
                                 )
                                 final_logs_parts.append(f"\n[Remote Sandbox ok={sb_ok}]\n{sb_out}")
 
+                        if not sb_ok:
+                            gates_ok, gate_results = False, []
+                            last_gate_failure = "沙箱检查失败：" + sb_out
+                            final_logs_parts.append(last_gate_failure)
+                            break
                         if configured_gates:
                             gates_ok, gate_results, last_gate_failure = await run_quality_gates(
                                 worktree_path, configured_gates
@@ -2261,7 +2325,9 @@ class ChannelOrchestrator:
                             gate_results = []
                             last_gate_failure = ""
 
-                        if not persistent_mode or ("[TASK_DONE]" in res.output and gates_ok):
+                        if gates_ok:
+                            delivery.ensure_clean(worktree_path, candidate)
+                        if not persistent_mode or (res.output.rstrip().endswith("[TASK_DONE]") and gates_ok):
                             break
                 except asyncio.CancelledError:
                     if task_stop_ev.is_set():
@@ -2272,7 +2338,11 @@ class ChannelOrchestrator:
                 finally:
                     self._task_stop_events.pop(task_id, None)
 
-            new_status = "in_review" if (not stopped_by_user and res and res.ok and gates_ok) else "blocked"
+            if persistent_mode and res and not res.output.rstrip().endswith("[TASK_DONE]"):
+                gates_ok = False
+                last_gate_failure = last_gate_failure or "持续模式未确认完成，已停止，请检查后续跑"
+                final_logs_parts.append(last_gate_failure)
+            new_status = "in_review" if (not stopped_by_user and res and res.ok and gates_ok and candidate) else "blocked"
             final_logs = "\n".join(final_logs_parts).strip() or "\n".join(log_buffer)
             handoff = _build_handoff_packet(
                 git_diff=git_diff,
@@ -2283,7 +2353,11 @@ class ChannelOrchestrator:
                 new_status=new_status,
             )
 
+            handoff.update(duration_ms=total_duration, input_tokens=total_turn_in,
+                           output_tokens=total_turn_out, cache_tokens=total_turn_cache)
             with db_session() as conn:
+                conn.execute("UPDATE tasks SET candidate_sha=?, checked_policy=? WHERE id=?",
+                             (candidate if new_status == "in_review" else "", delivery.policy(ch), task_id))
                 resolved_comments_json = None
                 if new_status == "in_review" and injected_comment_sigs:
                     cur_rc_row = conn.execute(
@@ -2384,6 +2458,16 @@ class ChannelOrchestrator:
                         channel_name=ch["name"],
                     )
                 )
+        except asyncio.CancelledError:
+            with db_session() as conn:
+                conn.execute("UPDATE tasks SET status='blocked',candidate_sha='',cli_logs=?,updated_at=? WHERE id=? AND status='running'",
+                             ("已取消，请核对工作区后重试", utc_now(), task_id))
+            raise
+        except Exception as exc:
+            with db_session() as conn:
+                conn.execute("UPDATE tasks SET status='blocked',candidate_sha='',cli_logs=?,updated_at=? WHERE id=?",
+                             (str(exc), utc_now(), task_id))
+            raise ValueError(str(exc)) from exc
         finally:
             self._active_task_ids.discard(task_id)
             if self._running_work_tasks.get(task_id) is cur_work_task:
@@ -2450,7 +2534,7 @@ class ChannelOrchestrator:
     ) -> dict[str, Any]:
         with db_session() as conn:
             todo_rows = conn.execute(
-                "SELECT id FROM tasks WHERE channel_id = ? AND status = 'todo' ORDER BY created_at ASC",
+                "SELECT id FROM tasks WHERE channel_id = ? AND status = 'todo' AND mission_id='' ORDER BY created_at ASC",
                 (channel_id,),
             ).fetchall()
 

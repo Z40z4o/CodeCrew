@@ -54,7 +54,9 @@ async def run_quality_gates(
     if not gates:
         return True, [], ""
 
-    cwd = workdir if workdir and Path(workdir).is_dir() else None
+    if not workdir or not Path(workdir).is_dir():
+        return False, [], "门禁工作目录不存在"
+    cwd = workdir
     results: list[dict[str, Any]] = []
 
     for gate in gates:
@@ -62,7 +64,7 @@ async def run_quality_gates(
         name = str(gate.get("name") or gate.get("command") or "检查").strip()
         cmd = str(gate.get("command") or "").strip()
         if not cmd:
-            continue
+            return False, results, "门禁命令为空"
 
         started = time.monotonic()
         proc = await asyncio.create_subprocess_shell(

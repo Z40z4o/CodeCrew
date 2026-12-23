@@ -34,7 +34,7 @@ def check_docker_available() -> dict[str, Any]:
 async def run_docker_check(
     worktree_path: str,
     image: str = "python:3.12-slim",
-    cmd: str = "ls -la && git status --short",
+    cmd: str = "test -e .git && ls -la",
     timeout_sec: int = 60,
 ) -> tuple[bool, str]:
     docker_bin = shutil.which("docker") or shutil.which("docker.exe")
@@ -46,7 +46,7 @@ async def run_docker_check(
             "run",
             "--rm",
             "-v",
-            f"{worktree_path}:/workspace",
+            f"{worktree_path}:/workspace:ro",
             "-w",
             "/workspace",
             image or "python:3.12-slim",

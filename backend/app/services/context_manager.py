@@ -164,7 +164,7 @@ def build_resumed_rules_delta(
             if not old_spec and state["spec_h"] == empty_spec_h:
                 pass
             else:
-                spec_delta = get_spec_delta_for_resumed_work(workspace_path)
+                spec_delta = get_spec_delta_for_resumed_work(workspace_path, seen_hash=old_spec)
                 if spec_delta:
                     parts.append(spec_delta)
     else:

@@ -14,6 +14,7 @@ from ..models import (
     MissionPivotRequest,
     MissionUpdateRequest,
 )
+from . import delivery
 from .context_manager import _short_hash, estimate_tokens
 from .integration_service import notify_external_webhooks
 from .memory_service import build_compact_memory_block, upsert_memory
@@ -23,10 +24,10 @@ from .runners.base import RunnerRequest
 from .skill_registry import skill_registry
 from .spec_service import get_spec_context_for_work
 from .workspace_service import (
-    commit_and_merge_worktree,
+
     ensure_git_repo,
     filter_diff_for_llm,
-    is_branch_merged_into_main,
+
 )
 
 EFFORT_ORDER = ["none", "low", "medium", "high", "xhigh", "max", "ultra"]
@@ -204,6 +205,7 @@ class ChiefOfStaffService:
     """Autonomous Chief of Staff (总经理助理) mission supervisor with non-blocking human checkpoints."""
 
     def __init__(self) -> None:
+        self._decision_locks = {}
         self._running_missions: dict[str, asyncio.Task] = {}
         self._stop_events: dict[str, asyncio.Event] = {}
 
@@ -580,8 +582,8 @@ class ChiefOfStaffService:
                 INSERT INTO usage_logs (
                     channel_id, agent_id, engine, model, effort, mode,
                     est_input_tokens, est_output_tokens, cache_read_tokens,
-                    duration_ms, created_at
-                ) VALUES (?, ?, ?, ?, ?, 'chief', ?, ?, ?, ?, ?)
+                    duration_ms, created_at, mission_id, run_id
+                ) VALUES (?, ?, ?, ?, ?, 'chief', ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     mission["channel_id"],
@@ -593,7 +595,7 @@ class ChiefOfStaffService:
                     turn_out,
                     turn_cache,
                     res.duration_ms,
-                    utc_now(),
+                    utc_now(), mission["id"], uuid.uuid4().hex,
                 ),
             )
         self._add_tokens_used(mission["id"], net_tok)
@@ -1067,7 +1069,11 @@ class ChiefOfStaffService:
             if t and not t.done():
                 t.cancel()
 
-    async def resolve_checkpoint(
+    async def resolve_checkpoint(self, mission_id, checkpoint_id, body, *, sync=False):
+        async with self._decision_locks.setdefault(mission_id, asyncio.Lock()):
+            return await self._resolve_checkpoint(mission_id, checkpoint_id, body, sync=sync)
+
+    async def _resolve_checkpoint(
         self,
         mission_id: str,
         checkpoint_id: str,
@@ -1104,29 +1110,34 @@ class ChiefOfStaffService:
         cp_task_id = cp_row["task_id"] or ""
         ws_path = (ch_row["workspace_path"] if ch_row else "") or ""
 
+        if cp_kind == "decision" and cp_task_id and opt_id in ("approve", "proceed") and not body.boss_note.strip():
+            with db_session() as conn:
+                decision_task = conn.execute("SELECT * FROM tasks WHERE id=? AND mission_id=?", (cp_task_id,mission_id)).fetchone()
+            if not decision_task:
+                raise ValueError("验收冲突，找不到任务")
+            try:
+                delivery.validate(decision_task, ch_row)
+            except ValueError as exc:
+                raise ValueError(f"验收冲突：{exc}") from exc
         # Execute risky git merge operations BEFORE marking checkpoint resolved so conflicts never silently pass!
         pre_merge_lines: list[str] = []
-        if cp_kind == "task_checkpoint" and cp_task_id and opt_id == "approve_merge" and ws_path:
+        if cp_kind == "task_checkpoint" and opt_id in ("approve", "approve_merge"):
             with db_session() as conn:
-                t_row = conn.execute("SELECT * FROM tasks WHERE id = ?", (cp_task_id,)).fetchone()
-            if t_row and t_row["branch_name"]:
+                t_row = conn.execute("SELECT * FROM tasks WHERE id=? AND mission_id=?", (cp_task_id,mission_id)).fetchone()
+            if not t_row or not ws_path:
+                raise ValueError("合并对象不存在")
+            if opt_id == "approve":
+                try:
+                    delivery.validate(t_row, ch_row)
+                except ValueError as exc:
+                    raise ValueError(f"验收冲突：{exc}") from exc
+            else:
                 async with orchestrator._get_git_lock(ws_path):
-                    already_merged = await asyncio.to_thread(
-                        is_branch_merged_into_main,
-                        ws_path,
-                        t_row["branch_name"],
-                        t_row["worktree_path"],
-                    )
-                    if already_merged:
-                        ok_m, m_msg = True, f"分支 `{t_row['branch_name']}` 已合入主干（无需重复合并）"
-                    else:
-                        ok_m, m_msg = await asyncio.to_thread(
-                            commit_and_merge_worktree,
-                            ws_path,
-                            t_row["branch_name"],
-                            t_row["worktree_path"],
-                            f"mission({mission_id})/{cp_task_id}: {t_row['title']}",
-                        )
+                    try:
+                        m_msg = await delivery.integrate(ch_row, [t_row])
+                        ok_m = True
+                    except ValueError as exc:
+                        ok_m, m_msg = False, str(exc)
                 self._add_event(
                     mission_id=mission_id,
                     channel_id=m_row["channel_id"],
@@ -1145,34 +1156,18 @@ class ChiefOfStaffService:
                     await self._emit_mission(mission_id)
                     raise ValueError(f"分支合并冲突（已保持待拍板状态，未标完成）：{m_msg}")
 
-        elif cp_kind == "final_delivery" and opt_id == "approve_merge_all" and ws_path:
+        elif cp_kind == "final_delivery" and opt_id == "approve_merge_all":
+            if not ws_path:
+                raise ValueError("合并目标不存在")
             with db_session() as conn:
-                done_tasks = conn.execute(
-                    "SELECT * FROM tasks WHERE mission_id = ? AND branch_name != '' ORDER BY created_at ASC",
-                    (mission_id,),
-                ).fetchall()
-            failed_branches: list[str] = []
+                done_tasks = conn.execute("SELECT * FROM tasks WHERE mission_id=? ORDER BY created_at", (mission_id,)).fetchall()
+            failed_branches = []
             async with orchestrator._get_git_lock(ws_path):
-                for tr in done_tasks:
-                    already_merged = await asyncio.to_thread(
-                        is_branch_merged_into_main,
-                        ws_path,
-                        tr["branch_name"],
-                        tr["worktree_path"],
-                    )
-                    if already_merged:
-                        pre_merge_lines.append(f"- `{tr['branch_name']}`: ⏭️ 已合入主干（跳过重复合并）")
-                        continue
-                    ok_m, m_msg = await asyncio.to_thread(
-                        commit_and_merge_worktree,
-                        ws_path,
-                        tr["branch_name"],
-                        tr["worktree_path"],
-                        f"mission({mission_id})/{tr['id']}: {tr['title']}",
-                    )
-                    pre_merge_lines.append(f"- `{tr['branch_name']}`: {'✅' if ok_m else '❌'} {m_msg}")
-                    if not ok_m:
-                        failed_branches.append(f"{tr['branch_name']}: {m_msg}")
+                try:
+                    pre_merge_lines.append(await delivery.integrate(ch_row, done_tasks, "done"))
+                except ValueError as exc:
+                    failed_branches.append(str(exc))
+                    pre_merge_lines.append(str(exc))
             if failed_branches:
                 fail_summary = "; ".join(failed_branches)[:900]
                 self.generate_digest(mission_id, extra_footer="\n".join(pre_merge_lines))
@@ -2188,6 +2183,13 @@ class ChiefOfStaffService:
             )
             return
 
+        # Re-check after the asynchronous review before unblocking dependent tasks.
+        try:
+            delivery.validate(task, ch)
+        except ValueError as exc:
+            await self._handle_task_reject_or_handoff(mission, chief, ch, task, summary=str(exc),
+                comments=[], next_effort=task.get("planned_effort") or "medium")
+            return
         # Verified approve
         summary = summary or "总控审查通过。"
         with db_session() as conn:
@@ -2528,7 +2530,6 @@ class ChiefOfStaffService:
                     await self._emit_mission(mission_id)
 
                     before_log_id = self._latest_usage_log_id()
-                    batch_agent_ids = [bt["assigned_to_agent_id"] for bt in batch]
 
                     async def _exec_one(bt: dict[str, Any]) -> None:
                         eff = clamp_effort(
@@ -2542,7 +2543,7 @@ class ChiefOfStaffService:
                                 bt["id"],
                                 override_effort=eff,  # type: ignore[arg-type]
                                 persistent_mode=False,
-                                force=True,
+                                mission_owner=mission_id,
                             )
                         except Exception as exc:
                             with db_session() as conn:
@@ -2556,11 +2557,11 @@ class ChiefOfStaffService:
                             await orchestrator.emit(detail["channel_id"], "task_updated", {"task": t_upd})
 
                     await asyncio.gather(*[_exec_one(bt) for bt in batch])
-                    worker_net = self._sum_usage_since(
-                        before_log_id,
-                        detail["channel_id"],
-                        agent_ids=batch_agent_ids,
-                    )
+                    with db_session() as conn:
+                        worker_net = conn.execute("""
+                            SELECT COALESCE(SUM(MAX(0,est_input_tokens-cache_read_tokens)+est_output_tokens),0)
+                            FROM usage_logs WHERE id>? AND mission_id=? AND mode='work'
+                        """, (before_log_id,mission_id)).fetchone()[0]
                     if worker_net > 0:
                         self._add_tokens_used(mission_id, worker_net)
                     if ev.is_set():

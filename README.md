@@ -4,13 +4,13 @@
 
 ### Local-First Multi-Agent Coding Studio & Autopilot for Claude Code, Codex & Gemini
 
-**Turn your existing CLI subscriptions (`claude`, `codex`, `agy`) into an autonomous AI engineering crew — with a Chief-of-Staff Manager Bot, parallel Git Worktrees, Dual-Engine Race Mode, Line-Level Diff Review, 70%+ token-saving context sync, and a built-in MCP bridge.**
+**Turn your existing CLI subscriptions (`claude`, `codex`, `agy`) into an autonomous AI engineering crew — with a Chief-of-Staff Manager Bot, parallel Git Worktrees, Dual-Engine Race Mode, Line-Level Diff Review, incremental context sync, and a built-in MCP bridge.**
 
 **English** | [简体中文](./README.zh-CN.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-0D9488.svg)](./LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11+-3776AB.svg)](https://www.python.org/)
-[![React 19](https://img.shields.io/badge/React-19-61DAFB.svg)](https://react.dev/)
+[![React 18](https://img.shields.io/badge/React-18-61DAFB.svg)](https://react.dev/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
 [![MCP](https://img.shields.io/badge/MCP-7%20Tools-7C3AED.svg)](#built-in-hub-mcp-server)
 [![Zero API Markup](https://img.shields.io/badge/Cost-Zero%20API%20Markup-E15A39.svg)](#why-codecrew)
@@ -58,7 +58,7 @@ Create reusable **Manager Bots (Chief of Staff)** with bound direct reports, eff
 
 ```mermaid
 flowchart LR
-    U["You (Desktop App or Browser)"] --> UI["CodeCrew React 19 + Tailwind Studio"]
+    U["You (Desktop App or Browser)"] --> UI["CodeCrew React 18 + Tailwind Studio"]
     UI <-->|"HTTP + WebSocket"| API["FastAPI Orchestrator + SQLite (WAL)"]
     MCP["External MCP Clients (Claude Desktop / WorkBuddy)"] <-->|"/mcp (7 Tools)"| API
     API --> COS["Chief-of-Staff Engine (Custom Plan / Review / Pivot Prompts)"]

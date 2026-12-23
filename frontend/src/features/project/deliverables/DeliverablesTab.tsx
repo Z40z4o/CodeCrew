@@ -318,8 +318,8 @@ export function DeliverablesTab({
                 className={studioSelectCls}
               >
                 <option value="local_worktree">{tr("本地安全副本 (Git Worktree)", "Local Safe Copy (Git Worktree)")}</option>
-                <option value="docker_sandbox">{tr("Docker 容器沙箱", "Docker Sandbox")}</option>
-                <option value="remote_sandbox">{tr("云端代理 (Remote Agent)", "Cloud Remote Agent")}</option>
+                <option value="docker_sandbox">{tr("本机执行后做 Docker 检查", "Post-run Docker check")}</option>
+                <option value="remote_sandbox">{tr("远程回执检查", "Remote receipt check")}</option>
               </select>
             </label>
           </div>

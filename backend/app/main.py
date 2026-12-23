@@ -50,6 +50,7 @@ ws_manager = ConnectionManager()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    orchestrator.recover_incomplete()
     orchestrator.set_broadcaster(ws_manager.broadcast)
     try:
         yield

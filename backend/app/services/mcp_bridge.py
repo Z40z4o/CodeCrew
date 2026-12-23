@@ -195,10 +195,10 @@ async def execute_mcp_tool(name: str, arguments: dict[str, Any]) -> dict[str, An
             assigned_to_agent_id=assigned_to,
             depends_on=depends_on,
         )
-        await orchestrator.emit(channel_id, "task_created", {"task": rec})
         if auto_run:
             orchestrator._active_task_ids.add(rec["id"])
             asyncio.create_task(orchestrator._run_dag_task_bg(rec["id"]))
+        await orchestrator.emit(channel_id, "task_created", {"task": rec})
         return {"ok": True, "task": rec}
 
     if name == "hub_read_spec":

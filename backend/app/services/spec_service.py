@@ -133,8 +133,8 @@ def get_spec_hash(workspace_path: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()[:8]
 
 
-def get_spec_delta_for_resumed_work(workspace_path: str, max_chars: int = 1200) -> str:
-    """Returns only the compact SPEC diff (or bounded snippet if no `.spec_prev.md`) for a resumed work session."""
+def get_spec_delta_for_resumed_work(workspace_path: str, max_chars: int = 1200, *, seen_hash: str = "") -> str:
+    """Use a diff only when its base matches the session. Fall back to the full spec."""
     if not workspace_path:
         return ""
     spec_file, prev_file = _spec_paths(workspace_path)
@@ -146,7 +146,7 @@ def get_spec_delta_for_resumed_work(workspace_path: str, max_chars: int = 1200) 
 
     if prev_file.is_file():
         prev_text = prev_file.read_text(encoding="utf-8", errors="replace").strip()
-        if prev_text and prev_text != content:
+        if prev_text and prev_text != content and hashlib.sha256(prev_text.encode()).hexdigest()[:8] == seen_hash:
             diff_lines = list(
                 difflib.unified_diff(
                     prev_text.splitlines(),
@@ -159,9 +159,9 @@ def get_spec_delta_for_resumed_work(workspace_path: str, max_chars: int = 1200) 
             )
             if diff_lines:
                 diff_body = "\n".join(diff_lines)
-                if len(diff_body) > max_chars:
-                    diff_body = diff_body[:max_chars].rstrip("\n") + "\n...(SPEC 变更已截断)..."
-                return f"【项目活契约 (.hub/SPEC.md) 已更新 — 仅附变更 Diff】\n{diff_body}"
+                if len(diff_body) <= max_chars:
+                    return f"【项目活契约 (.hub/SPEC.md) 已更新 — 仅附变更 Diff】\n{diff_body}"
 
-    snippet = content[:max_chars] + ("\n...(SPEC 已截断)..." if len(content) > max_chars else "")
+    # The shared previous revision may differ from what this particular session saw.
+    snippet = content
     return f"【项目活契约 (.hub/SPEC.md) 已更新】\n{snippet}"

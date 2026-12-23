@@ -4,13 +4,13 @@
 
 ### 面向 Claude Code / Codex / Gemini 的本地多 Agent 研发团队与大管家托管工作台
 
-**无需重复买高价 API，直接复用你本机已登录的 `claude` / `codex` / `agy` CLI 订阅额度——在一个清爽的桌面工作室里，用专属「大管家（Manager Bot）」自动拆任务、开独立 Git Worktree 写代码、双引擎赛马、行级 Diff 批注打回、狂省 70%+ 上下文 Token，并内置 MCP 双向桥接。**
+**无需重复买高价 API，直接复用你本机已登录的 `claude` / `codex` / `agy` CLI 订阅额度——在一个清爽的桌面工作室里，用专属「大管家（Manager Bot）」自动拆任务、开独立 Git Worktree 写代码、双引擎赛马、行级 Diff 批注打回、按会话同步规格改动，并内置 MCP 双向桥接。**
 
 [English](./README.md) | **简体中文**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-0D9488.svg)](./LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11+-3776AB.svg)](https://www.python.org/)
-[![React 19](https://img.shields.io/badge/React-19-61DAFB.svg)](https://react.dev/)
+[![React 18](https://img.shields.io/badge/React-18-61DAFB.svg)](https://react.dev/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
 [![MCP](https://img.shields.io/badge/MCP-7%20Tools-7C3AED.svg)](#内置-hub-mcp-服务)
 [![零 API 溢价](https://img.shields.io/badge/成本-零%20API%20溢价-E15A39.svg)](#为什么选择-codecrew)
@@ -58,7 +58,7 @@
 
 ```mermaid
 flowchart LR
-    U["老板 / 开发者（桌面端或浏览器）"] --> UI["CodeCrew React 19 + Tailwind 工作台"]
+    U["老板 / 开发者（桌面端或浏览器）"] --> UI["CodeCrew React 18 + Tailwind 工作台"]
     UI <-->|"HTTP + WebSocket"| API["FastAPI 编排引擎 + SQLite (WAL)"]
     MCP["外部 MCP 客户端（Claude Desktop / WorkBuddy）"] <-->|"/mcp (7 Tools)"| API
     API --> COS["大管家总控引擎（支持自定义 Plan / Review / Pivot Prompt）"]

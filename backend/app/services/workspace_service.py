@@ -9,8 +9,20 @@ from ..config import hidden_subprocess_kwargs
 
 
 def _run_git(cwd: Path, args: list[str], *, include_stderr: bool = True) -> tuple[int, str]:
+    prefix = []
+    if os.name == "nt" and args[:2] == ["worktree", "add"] and len(str(cwd)) > 160:
+        # Git for Windows also limits the internal GIT_DIR passed to checkout.
+        # Use a verified 8.3 alias only for this invocation. Keep persisted paths canonical.
+        import ctypes
+        buf = ctypes.create_unicode_buffer(32768)
+        n = ctypes.windll.kernel32.GetShortPathNameW(str(cwd), buf, len(buf))
+        if 0 < n < len(str(cwd)) and Path(buf.value).samefile(cwd) and (cwd / ".git").is_dir():
+            alias = Path(buf.value)
+            prefix = ["--git-dir=" + str(alias / ".git"), "--work-tree=" + str(alias)]
+            args = [str(alias / Path(a).relative_to(cwd)) if Path(a).is_relative_to(cwd / ".worktrees") else a for a in args]
+            cwd = alias
     proc = subprocess.run(
-        ["git", "-c", "core.quotepath=false", *args],
+        ["git", "-c", "core.quotepath=false", "-c", "core.longpaths=true", *prefix, *args],
         cwd=str(cwd),
         capture_output=True,
         text=True,
@@ -18,6 +30,8 @@ def _run_git(cwd: Path, args: list[str], *, include_stderr: bool = True) -> tupl
         errors="replace",
         **hidden_subprocess_kwargs(),
     )
+    if proc.returncode and "$GIT_DIR" in (proc.stderr or "") and "too big" in proc.stderr:
+        return proc.returncode, "Git 内部路径过长，请将项目移到较短目录后重试。" + proc.stderr
     if not include_stderr:
         return proc.returncode, (proc.stdout or "").rstrip("\r\n")
     out = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
@@ -39,9 +53,9 @@ def ensure_git_repo(workspace_path: str) -> Path:
     return ws
 
 
-def prepare_task_worktree(workspace_path: str, task_id: str) -> tuple[str, str]:
+def prepare_task_worktree(workspace_path: str, task_id: str, baseline: str = "HEAD") -> tuple[str, str]:
     """Creates or reuses an isolated git worktree under <ws>/.worktrees/<task_id>."""
-    ws = ensure_git_repo(workspace_path)
+    ws = ensure_git_repo(workspace_path).resolve()
     branch_name = f"agent/{task_id}"
     wt_dir = ws / ".worktrees" / task_id
     if wt_dir.exists():
@@ -50,12 +64,12 @@ def prepare_task_worktree(workspace_path: str, task_id: str) -> tuple[str, str]:
     wt_dir.parent.mkdir(parents=True, exist_ok=True)
     code, _ = _run_git(ws, ["rev-parse", "--verify", branch_name])
     if code == 0:
-        code_wt, _ = _run_git(ws, ["worktree", "add", str(wt_dir), branch_name])
+        code_wt, reason = _run_git(ws, ["worktree", "add", str(wt_dir), branch_name])
     else:
-        code_wt, _ = _run_git(ws, ["worktree", "add", "-b", branch_name, str(wt_dir)])
+        code_wt, reason = _run_git(ws, ["worktree", "add", "-b", branch_name, str(wt_dir), baseline])
 
     if code_wt != 0:
-        return "main", str(ws)
+        raise ValueError(f"创建隔离工作树失败，已停止：{reason[:500]}")
     return branch_name, str(wt_dir)
 
 
@@ -505,51 +519,6 @@ def is_branch_merged_into_main(
         return False
     rc_anc, _ = _run_git(ws, ["merge-base", "--is-ancestor", branch_name, main_branch])
     return rc_anc == 0
-
-
-def commit_and_merge_worktree(
-    workspace_path: str,
-    branch_name: str,
-    worktree_path: str,
-    commit_msg: str,
-) -> tuple[bool, str]:
-    ws = Path(workspace_path)
-    wt = Path(worktree_path) if worktree_path else ws
-    if not ws.exists() or not (ws / ".git").exists():
-        return False, "主工作区不是有效 Git 仓库"
-
-    # Commit pending changes in worktree
-    if wt.exists():
-        _, st = _run_git(wt, ["status", "--porcelain"])
-        if st:
-            _run_git(wt, ["config", "user.name", "AI Company Hub"])
-            _run_git(wt, ["config", "user.email", "ai-hub@local"])
-            _run_git(wt, ["add", "."])
-            rc_c, out_c = _run_git(wt, ["commit", "-m", commit_msg])
-            if rc_c != 0 and "nothing to commit" not in out_c.lower():
-                return False, f"提交变更失败: {out_c}"
-
-    if not branch_name or branch_name in ("main", "master"):
-        return True, "变更已在主分支直接提交"
-
-    rc_cur, main_branch = _run_git(ws, ["rev-parse", "--abbrev-ref", "HEAD"])
-    if rc_cur != 0 or not main_branch or main_branch == "HEAD":
-        main_branch = "master"
-
-    # Zero-cost preflight before modifying main working tree
-    rc_mt, out_mt = _run_git(ws, ["merge-tree", "--write-tree", main_branch, branch_name])
-    if rc_mt != 0:
-        conflicts = _parse_merge_tree_conflicts(out_mt)
-        conflict_desc = ", ".join(conflicts) if conflicts else out_mt
-        return False, f"合并冲突预检拦截（未污染主工作区），冲突文件: {conflict_desc}"
-
-    rc_m, out_m = _run_git(
-        ws, ["merge", "--no-ff", branch_name, "-m", f"merge: {branch_name} ({commit_msg})"]
-    )
-    if rc_m != 0:
-        _run_git(ws, ["merge", "--abort"])
-        return False, f"合并分支 `{branch_name}` -> `{main_branch}` 冲突或失败:\n{out_m}"
-    return True, f"已成功将分支 `{branch_name}` 合并到 `{main_branch}`"
 
 
 def archive_to_drive(drive_sync_path: str, filename: str, content: str) -> str:

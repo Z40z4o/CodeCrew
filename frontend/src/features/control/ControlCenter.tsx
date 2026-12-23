@@ -213,7 +213,7 @@ function CostsTab() {
               />
             </div>
             <div className="text-[11.5px] text-[var(--ink-muted)]">
-              {tr(`缓存累计帮你省下 ${totalCache.toLocaleString()} tokens（命中率 ${cachePct}%）`, `Saved ${totalCache.toLocaleString()} tokens via cache (${cachePct}% hit rate)`)}
+              {tr(`累计缓存读取  ${totalCache.toLocaleString()} tokens（命中率 ${cachePct}%）`, `Cached ${totalCache.toLocaleString()} tokens via cache (${cachePct}% hit rate)`)}
             </div>
           </div>
         </div>
@@ -232,7 +232,7 @@ function CostsTab() {
             </div>
           </div>
           <div className="p-3.5 rounded-xl bg-[var(--success-soft)] border border-[var(--success-border)]">
-            <div className="text-[11.5px] text-[var(--success)]">{tr("缓存省下额度", "Saved via Cache")}</div>
+            <div className="text-[11.5px] text-[var(--success)]">{tr("累计缓存读取", "Cache reads")}</div>
             <div className="text-[22px] font-bold font-mono tabular-nums text-[var(--success)] mt-1">
               {totalCache.toLocaleString()}
             </div>

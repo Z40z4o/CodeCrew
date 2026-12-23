@@ -140,7 +140,7 @@ def test_context_compression_and_memory_extraction(client: TestClient):
     assert target["rolling_summary"] != ""
 
 
-def test_integrations_budget_and_skills(client: TestClient):
+def test_integrations_budget_and_skills(client: TestClient, tmp_path: Path):
     # Feishu challenge verification
     chal = client.post("/api/integrations/feishu/webhook", json={"challenge": "abc-123"})
     assert chal.status_code == 200
@@ -160,7 +160,11 @@ def test_integrations_budget_and_skills(client: TestClient):
     usage = client.get("/api/usage").json()
     assert usage["daily_token_budget"] == 350000
 
-    # Skill discovery
+    # Skill discovery without relying on developer machine configuration
+    skill = tmp_path / ".agents" / "skills" / "demo" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: demo\ndescription: Fixture\n---\nTest", encoding="utf-8")
+    client.post("/api/skills/rescan", params={"workspace_path":str(tmp_path)}).raise_for_status()
     skills = client.get("/api/skills").json()
     assert len(skills) > 0
 
@@ -1353,7 +1357,7 @@ def test_p0_p1_p2_upgrades(client: TestClient, tmp_path):
 
     f_blocked = client.get(
         "/api/system/local-file",
-        params={"path": r"C:\Windows\win.ini", "channel_id": ch["id"]},
+        params={"path": str(Path(__file__).resolve()), "channel_id": ch["id"]},
     )
     assert f_blocked.status_code == 403
 
@@ -2667,6 +2671,7 @@ def test_phase2_chief_auto_handoff_pivot_strict_and_breakers(client: TestClient,
     ).json()
 
     owners_executed: list[str] = []
+    worker_tasks = []
 
     class HandoffAndPivotRunner(AgentRunner):
         engine_name = "mock"
@@ -2736,6 +2741,7 @@ def test_phase2_chief_auto_handoff_pivot_strict_and_breakers(client: TestClient,
                     output_tokens=40,
                 )
 
+            worker_tasks.append(Path(req.workdir).name)
             # Worker execution: detect who is running from system_prompt
             if "QA" in req.system_prompt or "验收专家" in req.system_prompt:
                 owners_executed.append("qa")
@@ -2800,7 +2806,6 @@ def test_phase2_chief_auto_handoff_pivot_strict_and_breakers(client: TestClient,
     assert r_unbrk.json()["token_budget"] >= 108000
 
     # 4. Strict autonomy pauses immediately at plan_approval BEFORE running any worker
-    prev_exec_len = len(owners_executed)
     r_strict = client.post(
         "/api/missions?sync=true",
         json={
@@ -2815,7 +2820,7 @@ def test_phase2_chief_auto_handoff_pivot_strict_and_breakers(client: TestClient,
     assert r_strict.status_code == 200
     m_strict = r_strict.json()
     assert m_strict["status"] == "waiting_boss"
-    assert len(owners_executed) == prev_exec_len  # zero worker executions before plan sign-off!
+    assert m_strict["tasks"] and not {t["id"] for t in m_strict["tasks"]}.intersection(worker_tasks)
     assert any(c["kind"] == "plan_approval" and c["status"] == "pending" for c in m_strict["checkpoints"])
 
 

@@ -58,6 +58,10 @@ export interface GateResultItem {
 }
 
 export interface HandoffPacket {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_tokens?: number;
+  duration_ms?: number;
   changed_files?: string[];
   verification?: string;
   risks?: string;
@@ -133,6 +137,12 @@ export interface DiffCommentItem {
 }
 
 export interface TaskItem {
+  candidate_sha?: string;
+  target_branch?: string;
+  base_sha?: string;
+  race_group_id?: string;
+  race_slot?: string;
+  race_outcome?: string;
   id: string;
   channel_id: string;
   title: string;
@@ -209,6 +219,9 @@ export interface UsageSummary {
     total_duration_ms: number;
   };
   today_tokens: number;
+  today_calls?: number;
+  today_input?: number;
+  today_output?: number;
   today_raw_tokens?: number;
   today_cache_read_tokens?: number;
   daily_token_budget: number;

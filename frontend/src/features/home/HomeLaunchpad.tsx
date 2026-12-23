@@ -103,26 +103,34 @@ export function HomeLaunchpad() {
     }
   }, [heroManagerId, managerBots]);
 
+  const [visibleLimit, setVisibleLimit] = useState(6);
+  const [inboxRetry, setInboxRetry] = useState(0);
+  const [inboxFailed, setInboxFailed] = useState(false);
+  const pendingTotal = missions.reduce((n,m)=>n + m.pending_checkpoints,0);
   const missionsWithPending = useMemo(
-    () => missions.filter((m) => m.pending_checkpoints > 0),
+    () => missions.filter((m) => m.pending_checkpoints > 0).sort((a,b)=>a.created_at.localeCompare(b.created_at)),
     [missions]
   );
 
   useEffect(() => {
     let cancelled = false;
     if (missionsWithPending.length === 0) {
+      setInboxFailed(false);
       setPendingDetails([]);
       return;
     }
-    Promise.all(missionsWithPending.slice(0, 6).map((m) => api.getMission(m.id).catch(() => null))).then(
+    Promise.all(missionsWithPending.slice(0, visibleLimit).map((m) => api.getMission(m.id).catch(() => null))).then(
       (res) => {
-        if (!cancelled) setPendingDetails(res.filter((d): d is MissionDetail => Boolean(d)));
+        if (!cancelled) {
+          setInboxFailed(res.includes(null));
+          setPendingDetails(res.filter((d): d is MissionDetail => Boolean(d)));
+        }
       }
     );
     return () => {
       cancelled = true;
     };
-  }, [missionsWithPending, missionVersion]);
+  }, [missionsWithPending, missionVersion, visibleLimit, inboxRetry]);
 
   const flatPendingCheckpoints = useMemo(() => {
     const out: Array<{ mission: MissionDetail; cp: MissionCheckpoint }> = [];
@@ -131,12 +139,12 @@ export function HomeLaunchpad() {
         if (cp.status === "pending") out.push({ mission: m, cp });
       }
     }
-    return out;
+    return out.sort((a,b)=>a.cp.created_at.localeCompare(b.cp.created_at));
   }, [pendingDetails]);
 
-  const totalIn = usage?.totals.est_input_tokens ?? 0;
-  const totalCache = usage?.totals.cache_read_tokens ?? 0;
-  const cachePct = totalIn > 0 ? Math.min(99, Math.round((totalCache / totalIn) * 100)) : 0;
+  const totalIn = usage?.today_input ?? 0;
+  const totalCache = usage?.today_cache_read_tokens ?? 0;
+  const cachePct = totalIn > 0 ? Math.min(100, Math.round((totalCache / totalIn) * 100)) : 0;
   const todayUsed = usage?.today_tokens ?? 0;
   const dailyBudget = usage?.daily_token_budget ?? 200000;
   const budgetPct = Math.min(100, Math.round((todayUsed / Math.max(1, dailyBudget)) * 100));
@@ -208,6 +216,16 @@ export function HomeLaunchpad() {
 
   return (
     <div data-testid="home-launchpad" className="flex-1 overflow-y-auto bg-studio-hero">
+      {pendingTotal > 0 && (
+        <div className="max-w-5xl mx-auto px-6 pt-5">
+          <div className="flex flex-wrap gap-3 items-center border border-[var(--accent-border)] rounded-xl bg-[var(--bg-surface)] p-4">
+            <strong className="text-sm text-[var(--accent)]">{tr("待拍板", "Awaiting approval")} · {pendingTotal}</strong>
+            <span className="text-sm flex-1 truncate">{flatPendingCheckpoints[0]?.cp.title}</span>
+            {inboxFailed && <Button size="xs" variant="secondary" onClick={()=>setInboxRetry(x=>x+1)}>{tr("部分加载失败，重试","Retry failed items")}</Button>}
+            <Button size="xs" variant="primary" onClick={()=>document.querySelector('[data-testid="home-decision-inbox"]')?.scrollIntoView({block:"start"})}>{tr("查看审批","Review decisions")}</Button>
+          </div>
+        </div>
+      )}
       {/* Top Spotlight Hero Band */}
       <div className="bg-studio-dots border-b border-[var(--border)]">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-8 pb-7 space-y-6 animate-studio-in">
@@ -224,10 +242,10 @@ export function HomeLaunchpad() {
                   {tr(`${runningAutopilotCount} 个大目标自动运行中`, `${runningAutopilotCount} autopilot running`)}
                 </Badge>
               )}
-              {flatPendingCheckpoints.length > 0 && (
+              {pendingTotal > 0 && (
                 <Badge tone="brand">
                   <ShieldAlert className="w-3 h-3" />
-                  {tr(`${flatPendingCheckpoints.length} 项等你拍板`, `${flatPendingCheckpoints.length} awaiting sign-off`)}
+                  {tr(`${pendingTotal} 项等你拍板`, `${pendingTotal} awaiting sign-off`)}
                 </Badge>
               )}
             </div>
@@ -424,18 +442,19 @@ export function HomeLaunchpad() {
         {/* Left 8 Columns: Executive Decision Inbox + Active Projects Portfolio */}
         <div className="lg:col-span-8 space-y-6">
           {/* Executive Pending Decisions */}
-          {flatPendingCheckpoints.length > 0 && (
+          {pendingTotal > 0 && (
             <section data-testid="home-decision-inbox" className="space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-[15px] font-bold tracking-[-0.015em] text-[var(--ink-primary)] flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-[var(--brand)] animate-pulse" />
-                  {tr(`待你拍板（${flatPendingCheckpoints.length}）`, `Decisions Waiting for You (${flatPendingCheckpoints.length})`)}
+                  {tr(`待你拍板（${pendingTotal}）`, `Decisions Waiting for You (${pendingTotal})`)}
                 </h2>
                 <span className="text-[12px] text-[var(--ink-muted)]">
                   {tr("确认后大管家立即自动续跑", "Manager Bot resumes immediately")}
                 </span>
               </div>
 
+              {visibleLimit < missionsWithPending.length && <Button size="xs" variant="secondary" onClick={()=>setVisibleLimit(n=>n+6)}>{tr("加载更多审批","Load more")}</Button>}
               {flatPendingCheckpoints.map(({ mission, cp }) => {
                 const defaultOpt = cp.options.find((o) => o.recommended)?.id || cp.options[0]?.id || "approve";
                 const picked = cpSelectedOpt[cp.id] || defaultOpt;
@@ -456,6 +475,11 @@ export function HomeLaunchpad() {
                                 {cp.title}
                               </h3>
                             </div>
+                            {mission.tasks.filter(t=>t.id === cp.task_id && t.candidate_sha).map(t=>(
+                              <div key={t.id} className="text-xs font-mono break-all text-[var(--ink-secondary)]">
+                                {t.candidate_sha?.slice(0,12)} → {t.target_branch} · {t.updated_at.slice(0,19)} UTC
+                              </div>
+                            ))}
                             {cp.summary && (
                               <p className="text-[12.5px] text-[var(--ink-secondary)] whitespace-pre-wrap leading-relaxed">
                                 {cp.summary}
@@ -725,10 +749,10 @@ export function HomeLaunchpad() {
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <Badge tone="success">
-                    {tr(`缓存省 ${cachePct}%`, `${cachePct}% cached`)}
+                    {tr(`缓存读取占比 ${cachePct}%`, `${cachePct}% cached`)}
                   </Badge>
                   <span className="text-[11px] font-mono text-[var(--ink-muted)]">
-                    {usage?.totals.calls ?? 0} {tr("次调用", "calls")}
+                    {usage?.today_calls ?? 0} {tr("次调用", "calls")}
                   </span>
                 </div>
               </div>

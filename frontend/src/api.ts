@@ -198,6 +198,8 @@ export const api = {
   // Tasks
   listTasks: (channelId?: string) =>
     req<TaskItem[]>(channelId ? `/api/tasks?channel_id=${channelId}` : "/api/tasks"),
+  createRace: (payload: {channel_id:string; title:string; description:string; agent_a:string; agent_b:string}) =>
+    req<TaskItem[]>("/api/tasks/race", {method:"POST", body:JSON.stringify(payload)}),
   createTask: (payload: {
     channel_id: string;
     title: string;
@@ -253,11 +255,14 @@ export const api = {
     req<{ ok: boolean; saved_path: string }>(`/api/tasks/${taskId}/archive-drive`, {
       method: "POST",
     }),
+  mergeApproved: (taskId: string, sha: string) =>
+    req<{summary: string}>(`/api/tasks/${taskId}/merge-approved?candidate_sha=${encodeURIComponent(sha)}`, {method:"POST"}),
   reviewTask: (
     taskId: string,
     action: "approve" | "approve_merge" | "reject",
     comment: string,
     opts?: {
+      candidate_sha?: string;
       comments?: DiffCommentItem[];
       auto_rerun?: boolean;
     }
@@ -267,6 +272,7 @@ export const api = {
       body: JSON.stringify({
         action,
         comment,
+        candidate_sha: opts?.candidate_sha,
         comments: opts?.comments || [],
         auto_rerun: Boolean(opts?.auto_rerun),
       }),

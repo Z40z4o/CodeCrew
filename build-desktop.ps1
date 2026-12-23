@@ -4,6 +4,7 @@ $FrontendDir = Join-Path $Root "frontend"
 $FrontendDist = Join-Path $FrontendDir "dist"
 $BackendDir = Join-Path $Root "backend"
 $VenvPy = Join-Path $BackendDir ".venv\Scripts\python.exe"
+if ($env:CODECREW_BUILD_PYTHON) { $VenvPy = $env:CODECREW_BUILD_PYTHON }
 $DistExeDir = Join-Path $Root "dist-exe"
 $BuildExeDir = Join-Path $Root "build-exe"
 $IconFile = Join-Path $Root "assets\app_icon.ico"
@@ -11,6 +12,12 @@ $IconFile = Join-Path $Root "assets\app_icon.ico"
 Write-Host "[1/2] Building frontend production bundle..."
 Push-Location $FrontendDir
 try {
+    if (Test-Path "./offline-cache/_cacache") {
+        npm ci --offline --cache ./offline-cache --no-fund --no-audit
+    } elseif (!(Test-Path "./node_modules/.bin/vite.cmd")) {
+        npm ci --no-fund --no-audit
+    }
+    if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed" }
     npm run build
     if ($LASTEXITCODE -ne 0) {
         throw "Frontend build failed with exit code $LASTEXITCODE"
@@ -19,17 +26,17 @@ try {
     Pop-Location
 }
 
-Write-Host "[2/2] Packaging AI-Company-Hub.exe with PyInstaller..."
+Write-Host "[2/2] Packaging CodeCrew.exe with PyInstaller..."
 $IconArgs = @()
 if (Test-Path $IconFile) {
     $IconArgs += @("--icon", $IconFile, "--add-data", "${IconFile};assets")
 }
 & $VenvPy -m PyInstaller `
-    --onefile `
+    --onedir `
     --windowed `
     --noconfirm `
     --clean `
-    --name "AI-Company-Hub" `
+    --name "CodeCrew" `
     --distpath $DistExeDir `
     --workpath $BuildExeDir `
     --specpath $BuildExeDir `
@@ -51,4 +58,4 @@ if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller failed with exit code $LASTEXITCODE"
 }
 
-Write-Host "Done: $(Join-Path $DistExeDir 'AI-Company-Hub.exe')"
+Write-Host "Done: $(Join-Path $DistExeDir 'CodeCrew/CodeCrew.exe')"

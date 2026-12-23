@@ -186,6 +186,14 @@ class TaskCreate(BaseModel):
     auto_run: bool = False
 
 
+class RaceCreate(BaseModel):
+    channel_id: str
+    title: str = Field(min_length=1, max_length=128)
+    description: str = ""
+    agent_a: str
+    agent_b: str
+
+
 class TaskDepsUpdateRequest(BaseModel):
     depends_on: list[str] = Field(default_factory=list)
 
@@ -209,6 +217,7 @@ class DiffCommentItem(BaseModel):
 
 
 class TaskReviewRequest(BaseModel):
+    candidate_sha: str | None = None
     action: Literal["approve", "approve_merge", "reject"]
     reviewer_id: str = "user"
     comment: str = ""
@@ -228,6 +237,12 @@ class TaskOut(BaseModel):
     assigned_by_agent_id: str
     assigned_to_agent_id: str
     status: TaskStatusType
+    candidate_sha: str = ""
+    target_branch: str = ""
+    base_sha: str = ""
+    race_group_id: str = ""
+    race_slot: str = ""
+    race_outcome: str = ""
     branch_name: str
     worktree_path: str
     git_diff: str

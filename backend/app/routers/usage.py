@@ -54,6 +54,9 @@ def get_usage_summary():
         today_row = conn.execute(
             f"""
             SELECT
+                COUNT(*) AS today_calls,
+                COALESCE(SUM(est_input_tokens), 0) AS today_input,
+                COALESCE(SUM(est_output_tokens), 0) AS today_output,
                 COALESCE(SUM({net_in_expr} + est_output_tokens), 0) AS today_tokens,
                 COALESCE(SUM(est_input_tokens + est_output_tokens), 0) AS today_raw_tokens,
                 COALESCE(SUM(cache_read_tokens), 0) AS today_cache_read_tokens
@@ -89,6 +92,9 @@ def get_usage_summary():
         ).fetchall()
     return {
         "totals": dict(totals),
+        "today_calls": today_row["today_calls"],
+        "today_input": today_row["today_input"],
+        "today_output": today_row["today_output"],
         "today_tokens": int(today_row["today_tokens"]) if today_row else 0,
         "today_raw_tokens": int(today_row["today_raw_tokens"]) if today_row else 0,
         "today_cache_read_tokens": int(today_row["today_cache_read_tokens"]) if today_row else 0,
