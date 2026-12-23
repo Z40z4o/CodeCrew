@@ -17,6 +17,7 @@ MissionStatusType = Literal["planning", "running", "waiting_boss", "paused", "co
 CheckpointKindType = Literal["plan_approval", "task_checkpoint", "decision", "circuit_breaker", "final_delivery"]
 CheckpointStatusType = Literal["pending", "resolved", "dismissed"]
 DeliverableType = Literal["code", "doc", "both"]
+ReportStyleType = Literal["concise", "detailed", "executive"]
 
 
 class AgentBase(BaseModel):
@@ -363,10 +364,64 @@ class CheckpointOption(BaseModel):
     recommended: bool = False
 
 
+class ManagerBotCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+    title: str = Field(default="总经理助理 · 总控", max_length=80)
+    avatar_color: str = "#3370FF"
+    avatar_url: str = "emoji:🧭"
+    engine: EngineType = "antigravity"
+    model: str = ""
+    reasoning_effort: EffortType = "low"
+    persona_prompt: str = Field(default="", max_length=4000)
+    report_style: ReportStyleType = "concise"
+    default_autonomy_level: AutonomyLevelType = "balanced"
+    default_effort_policy: EffortPolicyType = "auto"
+    default_effort_ceiling: EffortType = "high"
+    default_manual_effort: EffortType = "medium"
+    default_max_reject_per_task: int = Field(default=2, ge=0, le=6)
+    default_auto_handoff: bool = True
+    default_token_budget: int = Field(default=150000, ge=5000, le=20000000)
+    default_max_cycles: int = Field(default=12, ge=1, le=50)
+    subordinate_agent_ids: list[str] = Field(default_factory=list)
+    default_channel_id: str = ""
+
+
+class ManagerBotUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=60)
+    title: Optional[str] = Field(default=None, max_length=80)
+    avatar_color: Optional[str] = None
+    avatar_url: Optional[str] = None
+    engine: Optional[EngineType] = None
+    model: Optional[str] = None
+    reasoning_effort: Optional[EffortType] = None
+    persona_prompt: Optional[str] = Field(default=None, max_length=4000)
+    report_style: Optional[ReportStyleType] = None
+    default_autonomy_level: Optional[AutonomyLevelType] = None
+    default_effort_policy: Optional[EffortPolicyType] = None
+    default_effort_ceiling: Optional[EffortType] = None
+    default_manual_effort: Optional[EffortType] = None
+    default_max_reject_per_task: Optional[int] = Field(default=None, ge=0, le=6)
+    default_auto_handoff: Optional[bool] = None
+    default_token_budget: Optional[int] = Field(default=None, ge=5000, le=20000000)
+    default_max_cycles: Optional[int] = Field(default=None, ge=1, le=50)
+    subordinate_agent_ids: Optional[list[str]] = None
+    default_channel_id: Optional[str] = None
+
+
+class ManagerBotOut(ManagerBotCreate):
+    id: str
+    created_at: str
+    updated_at: str
+    active_missions_count: int = 0
+    total_missions_count: int = 0
+    pending_checkpoints_count: int = 0
+
+
 class MissionCreateRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=120)
     goal: str = Field(..., min_length=1, max_length=6000)
-    chief_agent_id: str = Field(..., min_length=1)
+    chief_agent_id: str = ""
+    manager_bot_id: Optional[str] = None
     chief_model_override: str = ""
     chief_effort_override: Optional[EffortType] = None
     channel_id: Optional[str] = None
@@ -446,6 +501,7 @@ class MissionOut(BaseModel):
     title: str
     goal: str
     chief_agent_id: str
+    manager_bot_id: str = ""
     chief_model_override: str = ""
     chief_effort_override: str = ""
     autonomy_level: AutonomyLevelType = "balanced"

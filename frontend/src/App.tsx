@@ -16,6 +16,7 @@ import type {
   Channel,
   EffortType,
   IntegrationItem,
+  ManagerBot,
   MemoryItem,
   Message,
   MissionSummary,
@@ -38,6 +39,7 @@ export default function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [managerBots, setManagerBots] = useState<ManagerBot[]>([]);
   const [missions, setMissions] = useState<MissionSummary[]>([]);
   const [missionVersion, setMissionVersion] = useState(0);
   const [sessions, setSessions] = useState<SessionItem[]>([]);
@@ -78,7 +80,7 @@ export default function App() {
 
   const loadGlobals = useCallback(async () => {
     api.getHealth().then(setHealth).catch(() => {});
-    const [chs, ags, mems, ints, usg, orc, msns] = await Promise.all([
+    const [chs, ags, mems, ints, usg, orc, msns, mgrs] = await Promise.all([
       api.listChannels(),
       api.listAgents(),
       api.listMemories(),
@@ -86,6 +88,7 @@ export default function App() {
       api.getUsage(),
       api.getOrchestratorConfig(),
       api.listMissions().catch(() => [] as MissionSummary[]),
+      api.listManagerBots().catch(() => [] as ManagerBot[]),
     ]);
     setChannels(chs);
     setAgents(ags);
@@ -94,6 +97,7 @@ export default function App() {
     setUsage(usg);
     setOrchConfig(orc);
     setMissions(msns);
+    setManagerBots(mgrs);
     setActiveChannelId((prev) => prev || chs[0]?.id || "");
   }, []);
 
@@ -267,9 +271,20 @@ export default function App() {
                 : [data.mission, ...prev];
             });
             setMissionVersion((v) => v + 1);
+            api.listManagerBots().then(setManagerBots).catch(() => {});
           } else if (data.type === "mission_deleted" && data.mission_id) {
             setMissions((prev) => prev.filter((m) => m.id !== data.mission_id));
             setMissionVersion((v) => v + 1);
+            api.listManagerBots().then(setManagerBots).catch(() => {});
+          } else if (data.type === "manager_bot_updated" && data.manager_bot) {
+            setManagerBots((prev) => {
+              const exists = prev.some((b) => b.id === data.manager_bot.id);
+              return exists
+                ? prev.map((b) => (b.id === data.manager_bot.id ? data.manager_bot : b))
+                : [...prev, data.manager_bot];
+            });
+          } else if (data.type === "manager_bot_deleted" && data.manager_bot_id) {
+            setManagerBots((prev) => prev.filter((b) => b.id !== data.manager_bot_id));
           } else if (data.type === "session_updated" && evCid === curCid && curCid) {
             api.listSessions(curCid).then(setSessions).catch(() => {});
           }
@@ -474,11 +489,15 @@ export default function App() {
           channels={channels}
           activeChannel={activeChannel}
           agents={agents}
+          managerBots={managerBots}
           missions={missions}
+          agyModels={health?.agy_models || []}
+          codexModels={health?.codex_models || []}
+          claudeModels={health?.claude_models || []}
+          codexModelEfforts={health?.codex_model_efforts || {}}
           missionVersion={missionVersion}
           pendingLaunchChannelId={chiefLaunchChannelId}
           onConsumeLaunchChannel={() => setChiefLaunchChannelId(null)}
-          onOpenNewAgent={openNewAgentModal}
           onRefreshAll={refreshAll}
           onOpenChannelChat={(cid) => {
             setActiveChannelId(cid);

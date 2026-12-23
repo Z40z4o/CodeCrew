@@ -207,6 +207,10 @@ async def delete_channel(channel_id: str):
         if row["type"] == "dm":
             raise HTTPException(400, "私聊频道不能直接删除，请删除对应角色")
         conn.execute("DELETE FROM channel_agent_sessions WHERE channel_id = ?", (channel_id,))
+        conn.execute(
+            "UPDATE manager_bots SET default_channel_id = '' WHERE default_channel_id = ?",
+            (channel_id,),
+        )
         conn.execute("DELETE FROM channels WHERE id = ?", (channel_id,))
     orchestrator._active_dag_channels.pop(channel_id, None)
     orchestrator._stop_events.pop(channel_id, None)

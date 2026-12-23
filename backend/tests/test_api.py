@@ -3309,6 +3309,182 @@ def test_phase2_cr_p1_p2_pivot_resume_usage_isolation_abort_digest_and_indexes(
     assert "idx_mission_events_mission_id" in idxs
 
 
+def test_phase2_dedicated_manager_bot_crud_inheritance_and_lifecycle(client: TestClient, tmp_path: Path):
+    import json as _json
+    from app.database import db_session
+    from app.services.runners import set_mock_runner
+    from app.services.runners.base import AgentRunner, RunnerRequest, RunnerResult
+
+    for aid in ("pm", "coder", "qa"):
+        client.patch(f"/api/agents/{aid}", json={"engine": "mock"})
+
+    # 1. Seeded default Manager Bot exists on fresh DB
+    r_list0 = client.get("/api/manager-bots")
+    assert r_list0.status_code == 200
+    assert any(b["id"] == "mgr-default" for b in r_list0.json())
+
+    # 2. Reject binding DM channel as default_channel_id (HTTP 400)
+    r_bad_ch = client.post(
+        "/api/manager-bots",
+        json={"name": "非法绑定测试", "engine": "mock", "default_channel_id": "dm-pm"},
+    )
+    assert r_bad_ch.status_code == 400
+
+    # 3. Create dedicated Manager Bot with custom persona, strict defaults, bound subordinate ["qa"] & default channel
+    ws_dir = tmp_path / "mgr_bot_ws"
+    ch = client.post(
+        "/api/channels",
+        json={
+            "name": "管理Bot专属群",
+            "workspace_path": str(ws_dir),
+            "member_agent_ids": ["pm", "coder", "qa"],
+        },
+    ).json()
+
+    r_create = client.post(
+        "/api/manager-bots",
+        json={
+            "name": "安全审计总控官",
+            "title": "安全与合规把关",
+            "engine": "mock",
+            "model": "mock-chief-v1",
+            "reasoning_effort": "medium",
+            "persona_prompt": "UNIQUE_SECURITY_PERSONA_MARKER: 严查越权与空指针",
+            "report_style": "detailed",
+            "default_autonomy_level": "autonomous",
+            "default_effort_policy": "auto",
+            "default_effort_ceiling": "high",
+            "default_manual_effort": "medium",
+            "default_max_reject_per_task": 1,
+            "default_auto_handoff": False,
+            "default_token_budget": 88000,
+            "default_max_cycles": 9,
+            "subordinate_agent_ids": ["qa", "nonexistent_id"],
+            "default_channel_id": ch["id"],
+        },
+    )
+    assert r_create.status_code == 200
+    mgr = r_create.json()
+    assert mgr["subordinate_agent_ids"] == ["qa"]  # invalid ID cleanly filtered
+    assert mgr["default_token_budget"] == 88000
+    assert mgr["default_channel_id"] == ch["id"]
+
+    # 4. Launch Mission using ONLY `manager_bot_id` -> must inherit all Manager Bot defaults,
+    #    inject custom persona & report_style into Chief LLM system prompt, and strictly scope tasks to bound subordinate `qa`!
+    seen_sys_prompts: list[str] = []
+    seen_plan_prompts: list[str] = []
+
+    class ManagerBotVerifyRunner(AgentRunner):
+        engine_name = "mock"
+
+        async def run(self, req: RunnerRequest, on_log=None) -> RunnerResult:
+            if "需要将老板目标拆解" in req.prompt:
+                seen_sys_prompts.append(req.system_prompt)
+                seen_plan_prompts.append(req.prompt)
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps(
+                        {
+                            "summary": "仅派给绑定下属 qa",
+                            "tasks": [
+                                {
+                                    "key": "s1",
+                                    "title": "安全基线检查",
+                                    "description": "核对安全用例",
+                                    "assigned_to": "coder",  # NOT in bound subordinates -> must remap to `qa`!
+                                    "effort": "low",
+                                }
+                            ],
+                        },
+                        ensure_ascii=False,
+                    ),
+                    engine="mock",
+                )
+            if "严格审查子任务交付成果" in req.prompt:
+                seen_sys_prompts.append(req.system_prompt)
+                return RunnerResult(
+                    ok=True,
+                    output=_json.dumps({"verdict": "approve", "summary": "基线检查通过"}),
+                    engine="mock",
+                )
+            return RunnerResult(ok=True, output="qa security check ok", engine="mock")
+
+    set_mock_runner(ManagerBotVerifyRunner())
+    r_msn = client.post(
+        "/api/missions?sync=true",
+        json={
+            "title": "管理Bot继承演练",
+            "goal": "检查全部鉴权入口",
+            "manager_bot_id": mgr["id"],
+            "auto_start": True,
+        },
+    )
+    assert r_msn.status_code == 200
+    m = r_msn.json()
+    assert m["manager_bot_id"] == mgr["id"]
+    assert m["channel_id"] == ch["id"]  # inherited default_channel_id!
+    assert m["autonomy_level"] == "autonomous"  # inherited!
+    assert m["effort_ceiling"] == "high"
+    assert m["max_reject_per_task"] == 1
+    assert m["auto_handoff"] is False
+    assert m["token_budget"] == 88000
+    assert m["max_cycles"] == 9
+    assert m["status"] == "completed"
+    # Subordinate scoping: `coder` was remapped to bound subordinate `qa`, and roster only listed `qa`!
+    assert m["tasks"][0]["assigned_to_agent_id"] == "qa"
+    assert "id=`qa`" in seen_plan_prompts[0]
+    assert "id=`coder`" not in seen_plan_prompts[0]
+    # Manager Bot custom persona & detailed report style injected into Chief LLM calls!
+    assert any("UNIQUE_SECURITY_PERSONA_MARKER" in sp and "详尽审计" in sp for sp in seen_sys_prompts)
+
+    # Manager Bot stats updated accurately
+    mgr_after = client.get(f"/api/manager-bots/{mgr['id']}").json()
+    assert mgr_after["total_missions_count"] == 1
+    assert mgr_after["active_missions_count"] == 0
+
+    # 5. Update Manager Bot & test deleting subordinate agent strips it from subordinate_agent_ids
+    temp_sub = client.post(
+        "/api/agents",
+        json={"name": "临时下属", "role_title": "开发", "system_prompt": "sub", "engine": "mock", "can_execute_code": True},
+    ).json()
+    r_patch = client.patch(
+        f"/api/manager-bots/{mgr['id']}",
+        json={"subordinate_agent_ids": ["qa", temp_sub["id"]], "report_style": "executive"},
+    )
+    assert r_patch.status_code == 200
+    assert temp_sub["id"] in r_patch.json()["subordinate_agent_ids"]
+    assert client.delete(f"/api/agents/{temp_sub['id']}").status_code == 200
+    assert client.get(f"/api/manager-bots/{mgr['id']}").json()["subordinate_agent_ids"] == ["qa"]
+
+    # 6. Deleting a Manager Bot pauses its active missions cleanly with clear last_error
+    r_m2 = client.post(
+        "/api/missions?sync=false",
+        json={
+            "title": "删管理Bot联动验证",
+            "goal": "测试删除管理Bot",
+            "manager_bot_id": mgr["id"],
+            "auto_start": False,
+        },
+    )
+    assert r_m2.status_code == 200
+    m2_id = r_m2.json()["id"]
+    with db_session() as conn:
+        conn.execute("UPDATE missions SET status = 'running' WHERE id = ?", (m2_id,))
+    assert client.delete(f"/api/manager-bots/{mgr['id']}").status_code == 200
+    m2_after = client.get(f"/api/missions/{m2_id}").json()
+    assert m2_after["status"] == "paused"
+    assert "原管理 Bot 已删除" in m2_after["last_error"]
+
+    # 7. Deleting a channel clears `default_channel_id` on Manager Bots pointing to it
+    mgr_ch_test = client.post(
+        "/api/manager-bots",
+        json={"name": "群清理测试总控", "engine": "mock", "default_channel_id": ch["id"]},
+    ).json()
+    assert client.delete(f"/api/channels/{ch['id']}").status_code == 200
+    assert client.get(f"/api/manager-bots/{mgr_ch_test['id']}").json()["default_channel_id"] == ""
+
+
+
 
 
 

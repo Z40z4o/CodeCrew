@@ -19,6 +19,7 @@ import type {
   Channel,
   EffortPolicyType,
   EffortType,
+  ManagerBot,
   MissionDetail,
 } from "../types";
 import {
@@ -26,7 +27,6 @@ import {
   EMPTY_BRIEF,
   MISSION_TEMPLATES,
   parseGoalToBrief,
-  type AgentPresetId,
   type GuidedBrief,
   type MissionTemplate,
 } from "../utils/missionTemplates";
@@ -37,22 +37,26 @@ interface NewMissionModalProps {
   channels: Channel[];
   activeChannel: Channel | null;
   agents: Agent[];
+  managerBots: ManagerBot[];
+  initialManagerBotId?: string | null;
   initialTemplateId?: MissionTemplate["id"] | null;
   initialChannelId?: string | null;
   onClose: () => void;
   onCreated: (created: MissionDetail) => Promise<void>;
-  onOpenNewAgent?: (preset?: AgentPresetId) => void;
+  onOpenNewManagerBot?: () => void;
 }
 
 export function NewMissionModal({
   channels,
   activeChannel,
   agents,
+  managerBots,
+  initialManagerBotId = null,
   initialTemplateId = null,
   initialChannelId = null,
   onClose,
   onCreated,
-  onOpenNewAgent,
+  onOpenNewManagerBot,
 }: NewMissionModalProps) {
   const { isEn, tr } = useI18n();
 
@@ -70,10 +74,22 @@ export function NewMissionModal({
     [agents]
   );
 
+  const initialManagerBot = useMemo(() => {
+    if (initialManagerBotId) {
+      const explicit = managerBots.find((b) => b.id === initialManagerBotId);
+      if (explicit) return explicit;
+    }
+    return managerBots[0] || null;
+  }, [initialManagerBotId, managerBots]);
+
   const initialChannel = useMemo(() => {
     if (initialChannelId) {
       const explicit = groupChannels.find((c) => c.id === initialChannelId);
       if (explicit) return explicit;
+    }
+    if (initialManagerBot?.default_channel_id) {
+      const mgrCh = groupChannels.find((c) => c.id === initialManagerBot.default_channel_id);
+      if (mgrCh) return mgrCh;
     }
     if (
       activeChannel &&
@@ -90,7 +106,7 @@ export function NewMissionModal({
         : groupChannels[0]) ||
       null
     );
-  }, [activeChannel, groupChannels, initialChannelId]);
+  }, [activeChannel, groupChannels, initialChannelId, initialManagerBot]);
 
   const [inputMode, setInputMode] = useState<"guided" | "freeform">("guided");
   const [activeTemplateId, setActiveTemplateId] = useState<MissionTemplate["id"] | null>(null);
@@ -99,24 +115,61 @@ export function NewMissionModal({
   const [freeformGoal, setFreeformGoal] = useState("");
   const [showPreview, setShowPreview] = useState(false);
 
+  const [mManagerBotId, setMManagerBotId] = useState(initialManagerBot?.id || "");
   const [mChiefId, setMChiefId] = useState(defaultChiefId);
   const [mCreateNewChannel, setMCreateNewChannel] = useState(!initialChannel);
   const [mChannelId, setMChannelId] = useState(initialChannel?.id || "");
   const [mNewChannelName, setMNewChannelName] = useState("");
-  const [mMemberIds, setMMemberIds] = useState<string[]>(() => agents.map((a) => a.id));
+  const [mMemberIds, setMMemberIds] = useState<string[]>(() =>
+    initialManagerBot?.subordinate_agent_ids?.length
+      ? initialManagerBot.subordinate_agent_ids
+      : agents.map((a) => a.id)
+  );
 
-  const [mAutonomy, setMAutonomy] = useState<AutonomyLevelType>("balanced");
-  const [mEffortPolicy, setMEffortPolicy] = useState<EffortPolicyType>("auto");
-  const [mEffortCeiling, setMEffortCeiling] = useState<EffortType>("high");
-  const [mManualEffort, setMManualEffort] = useState<EffortType>("medium");
-  const [mMaxRejectInput, setMMaxRejectInput] = useState("2");
-  const [mAutoHandoff, setMAutoHandoff] = useState(true);
-  const [mTokenBudgetInput, setMTokenBudgetInput] = useState("150000");
+  const [mAutonomy, setMAutonomy] = useState<AutonomyLevelType>(
+    initialManagerBot?.default_autonomy_level || "balanced"
+  );
+  const [mEffortPolicy, setMEffortPolicy] = useState<EffortPolicyType>(
+    initialManagerBot?.default_effort_policy || "auto"
+  );
+  const [mEffortCeiling, setMEffortCeiling] = useState<EffortType>(
+    initialManagerBot?.default_effort_ceiling || "high"
+  );
+  const [mManualEffort, setMManualEffort] = useState<EffortType>(
+    initialManagerBot?.default_manual_effort || "medium"
+  );
+  const [mMaxRejectInput, setMMaxRejectInput] = useState(
+    String(initialManagerBot?.default_max_reject_per_task ?? 2)
+  );
+  const [mAutoHandoff, setMAutoHandoff] = useState(
+    initialManagerBot ? initialManagerBot.default_auto_handoff : true
+  );
+  const [mTokenBudgetInput, setMTokenBudgetInput] = useState(
+    String(initialManagerBot?.default_token_budget ?? 150000)
+  );
 
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
-  const prevAgentIdsRef = useRef<Set<string>>(new Set(agents.map((a) => a.id)));
-  const pendingChiefCreateRef = useRef(false);
+  const prevManagerIdsRef = useRef<Set<string>>(new Set(managerBots.map((b) => b.id)));
+  const pendingMgrCreateRef = useRef(false);
+
+  const applyManagerBotDefaults = (bot: ManagerBot) => {
+    setMManagerBotId(bot.id);
+    setMAutonomy(bot.default_autonomy_level);
+    setMEffortPolicy(bot.default_effort_policy);
+    setMEffortCeiling(bot.default_effort_ceiling);
+    setMManualEffort(bot.default_manual_effort);
+    setMMaxRejectInput(String(bot.default_max_reject_per_task));
+    setMAutoHandoff(bot.default_auto_handoff);
+    setMTokenBudgetInput(String(bot.default_token_budget));
+    if (bot.subordinate_agent_ids.length > 0) {
+      setMMemberIds(bot.subordinate_agent_ids);
+    }
+    if (bot.default_channel_id && groupChannels.some((c) => c.id === bot.default_channel_id)) {
+      setMChannelId(bot.default_channel_id);
+      setMCreateNewChannel(false);
+    }
+  };
 
   const applyTemplate = (tpl: MissionTemplate) => {
     const srcBrief = isEn ? tpl.briefEn : tpl.briefZh;
@@ -154,19 +207,17 @@ export function NewMissionModal({
   }, [onClose]);
 
   useEffect(() => {
-    const prevIds = prevAgentIdsRef.current;
-    const newlyAdded = agents.filter((a) => !prevIds.has(a.id));
-    if (newlyAdded.length > 0) {
-      const latest = newlyAdded[newlyAdded.length - 1];
-      if (pendingChiefCreateRef.current) {
-        setMChiefId(latest.id);
-        pendingChiefCreateRef.current = false;
-      }
-      setMMemberIds((prev) =>
-        Array.from(new Set([...prev, ...newlyAdded.map((a) => a.id)]))
-      );
+    const prevMgrIds = prevManagerIdsRef.current;
+    const newlyAddedMgr = managerBots.filter((b) => !prevMgrIds.has(b.id));
+    if (newlyAddedMgr.length > 0 && pendingMgrCreateRef.current) {
+      applyManagerBotDefaults(newlyAddedMgr[newlyAddedMgr.length - 1]);
+      pendingMgrCreateRef.current = false;
+    } else if (mManagerBotId && !managerBots.some((b) => b.id === mManagerBotId)) {
+      setMManagerBotId(managerBots[0]?.id || "");
+    } else if (!mManagerBotId && managerBots[0]) {
+      setMManagerBotId(managerBots[0].id);
     }
-    prevAgentIdsRef.current = new Set(agents.map((a) => a.id));
+    prevManagerIdsRef.current = new Set(managerBots.map((b) => b.id));
 
     if ((!mChiefId || !agents.some((a) => a.id === mChiefId)) && defaultChiefId) {
       setMChiefId(defaultChiefId);
@@ -179,7 +230,8 @@ export function NewMissionModal({
     } else if (!mChannelId && groupChannels[0]) {
       setMChannelId(groupChannels[0].id);
     }
-  }, [agents, defaultChiefId, groupChannels, mChiefId, mChannelId, mMemberIds.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agents, defaultChiefId, groupChannels, managerBots, mChiefId, mChannelId, mManagerBotId, mMemberIds.length]);
 
   const switchInputMode = (next: "guided" | "freeform") => {
     if (next === inputMode) return;
@@ -196,6 +248,11 @@ export function NewMissionModal({
     [brief, freeformGoal, inputMode, isEn]
   );
 
+  const selectedManagerBot = useMemo(
+    () => managerBots.find((b) => b.id === mManagerBotId) || null,
+    [managerBots, mManagerBotId]
+  );
+
   // Live pre-flight readiness checks so first-time users never hit avoidable 400s or blind spots
   const selectedChannel = useMemo(
     () => (!mCreateNewChannel ? groupChannels.find((c) => c.id === mChannelId) || null : null),
@@ -203,13 +260,18 @@ export function NewMissionModal({
   );
 
   const effectiveTeamAgents = useMemo(() => {
+    if (selectedManagerBot && selectedManagerBot.subordinate_agent_ids.length > 0) {
+      const subSet = new Set(selectedManagerBot.subordinate_agent_ids);
+      const bound = agents.filter((a) => subSet.has(a.id));
+      if (bound.length > 0) return bound;
+    }
     const ids = mCreateNewChannel
       ? mMemberIds
       : selectedChannel?.member_agent_ids || [];
     if (ids.length === 0) return agents;
     const idSet = new Set(ids);
     return agents.filter((a) => idSet.has(a.id));
-  }, [agents, mCreateNewChannel, mMemberIds, selectedChannel]);
+  }, [agents, mCreateNewChannel, mMemberIds, selectedChannel, selectedManagerBot]);
 
   const codingAgentsCount = useMemo(
     () => effectiveTeamAgents.filter((a) => a.can_execute_code).length,
@@ -244,7 +306,8 @@ export function NewMissionModal({
       const created = await api.createMission({
         title: mTitle.trim(),
         goal: compiledGoal,
-        chief_agent_id: mChiefId || defaultChiefId,
+        manager_bot_id: selectedManagerBot ? selectedManagerBot.id : null,
+        chief_agent_id: selectedManagerBot ? selectedManagerBot.id : (mChiefId || defaultChiefId),
         channel_id: mCreateNewChannel ? null : mChannelId || null,
         create_new_channel: mCreateNewChannel || !mChannelId,
         new_channel_name: mNewChannelName.trim() || mTitle.trim(),
@@ -581,34 +644,54 @@ export function NewMissionModal({
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] text-[#646A73]">
-                    {tr("总控 Bot（总经理助理）", "Chief Agent")}
+                    {selectedManagerBot
+                      ? tr("专职管理 Bot（总经理助理）", "Dedicated Manager Bot")
+                      : tr("总控角色（建议创建专属管理 Bot）", "Chief Role (Manager Bot recommended)")}
                   </span>
-                  {onOpenNewAgent && (
+                  {onOpenNewManagerBot && (
                     <button
                       type="button"
                       data-testid="new-chief-agent-btn"
                       onClick={() => {
-                        pendingChiefCreateRef.current = true;
-                        onOpenNewAgent("chief");
+                        pendingMgrCreateRef.current = true;
+                        onOpenNewManagerBot();
                       }}
                       className="text-[11px] text-[#3370FF] hover:underline inline-flex items-center gap-0.5"
                     >
                       <UserPlus className="w-3 h-3" />
-                      {tr("一键新建总控助理", "New Chief Bot")}
+                      {tr("新建管理 Bot", "New Manager Bot")}
                     </button>
                   )}
                 </div>
-                <select
-                  value={mChiefId}
-                  onChange={(e) => setMChiefId(e.target.value)}
-                  className="w-full h-8 px-2 rounded-lg bg-white border border-[#DEE0E3]"
-                >
-                  {agents.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name} ({a.engine})
-                    </option>
-                  ))}
-                </select>
+                {managerBots.length > 0 ? (
+                  <select
+                    data-testid="mission-manager-bot-select"
+                    value={mManagerBotId}
+                    onChange={(e) => {
+                      const picked = managerBots.find((b) => b.id === e.target.value);
+                      if (picked) applyManagerBotDefaults(picked);
+                    }}
+                    className="w-full h-8 px-2 rounded-lg bg-white border border-[#DEE0E3]"
+                  >
+                    {managerBots.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name} ({b.engine})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    value={mChiefId}
+                    onChange={(e) => setMChiefId(e.target.value)}
+                    className="w-full h-8 px-2 rounded-lg bg-white border border-[#DEE0E3]"
+                  >
+                    {agents.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name} ({a.engine})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               {!mCreateNewChannel ? (
@@ -693,6 +776,16 @@ export function NewMissionModal({
 
             {/* Smart Pre-flight Readiness Indicators */}
             <div className="space-y-1.5 pt-1 border-t border-[#E5E6EB]/80 text-[11.5px]">
+              {selectedManagerBot && (
+                <div className="px-2.5 py-1.5 rounded-lg bg-[#EBF2FF]/70 border border-[#3370FF]/20 text-[#1D4ED8] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span>
+                    {tr(
+                      `✨ 已自动套用「${selectedManagerBot.name}」的默认策略（${selectedManagerBot.default_autonomy_level} · 上限 ${selectedManagerBot.default_effort_ceiling} · ${selectedManagerBot.subordinate_agent_ids.length ? `绑定 ${selectedManagerBot.subordinate_agent_ids.length} 位下属` : "调度全员"}）`,
+                      `✨ Inherited defaults from "${selectedManagerBot.name}" (${selectedManagerBot.default_autonomy_level} · cap ${selectedManagerBot.default_effort_ceiling} · ${selectedManagerBot.subordinate_agent_ids.length ? `${selectedManagerBot.subordinate_agent_ids.length} bound direct reports` : "all members"})`
+                    )}
+                  </span>
+                </div>
+              )}
               {missingWorkspace && (
                 <div
                   data-testid="preflight-missing-workspace"

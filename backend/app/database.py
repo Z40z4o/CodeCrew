@@ -194,6 +194,7 @@ CREATE TABLE IF NOT EXISTS missions (
     title TEXT NOT NULL,
     goal TEXT NOT NULL,
     chief_agent_id TEXT NOT NULL,
+    manager_bot_id TEXT NOT NULL DEFAULT '',
     chief_model_override TEXT NOT NULL DEFAULT '',
     chief_effort_override TEXT NOT NULL DEFAULT '',
     autonomy_level TEXT NOT NULL DEFAULT 'balanced',
@@ -246,6 +247,31 @@ CREATE TABLE IF NOT EXISTS mission_events (
     meta_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL,
     FOREIGN KEY(mission_id) REFERENCES missions(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS manager_bots (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    avatar_color TEXT NOT NULL DEFAULT '#3370FF',
+    avatar_url TEXT NOT NULL DEFAULT 'emoji:🧭',
+    engine TEXT NOT NULL DEFAULT 'antigravity',
+    model TEXT NOT NULL DEFAULT '',
+    reasoning_effort TEXT NOT NULL DEFAULT 'low',
+    persona_prompt TEXT NOT NULL DEFAULT '',
+    report_style TEXT NOT NULL DEFAULT 'concise',
+    default_autonomy_level TEXT NOT NULL DEFAULT 'balanced',
+    default_effort_policy TEXT NOT NULL DEFAULT 'auto',
+    default_effort_ceiling TEXT NOT NULL DEFAULT 'high',
+    default_manual_effort TEXT NOT NULL DEFAULT 'medium',
+    default_max_reject_per_task INTEGER NOT NULL DEFAULT 2,
+    default_auto_handoff INTEGER NOT NULL DEFAULT 1,
+    default_token_budget INTEGER NOT NULL DEFAULT 150000,
+    default_max_cycles INTEGER NOT NULL DEFAULT 12,
+    subordinate_agent_ids_json TEXT NOT NULL DEFAULT '[]',
+    default_channel_id TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 """
 
@@ -329,8 +355,10 @@ def init_db(db_path: Path | None = None) -> None:
         _ensure_column(conn, "channel_agent_sessions", "tool_profile", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "channel_agent_sessions", "last_turn_input_tokens", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "channel_agent_sessions", "rules_hash", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "missions", "manager_bot_id", "TEXT NOT NULL DEFAULT ''")
         # Create indexes AFTER column migrations so legacy SQLite DBs upgrade cleanly
         conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_mission_id ON tasks(mission_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_missions_manager_bot_id ON missions(manager_bot_id)")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_mission_checkpoints_mid_status ON mission_checkpoints(mission_id, status)"
         )
@@ -525,3 +553,43 @@ def seed_initial_data(conn: sqlite3.Connection) -> None:
             """,
             m,
         )
+
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO manager_bots (
+            id, name, title, avatar_color, avatar_url, engine, model, reasoning_effort,
+            persona_prompt, report_style, default_autonomy_level, default_effort_policy,
+            default_effort_ceiling, default_manual_effort, default_max_reject_per_task,
+            default_auto_handoff, default_token_budget, default_max_cycles,
+            subordinate_agent_ids_json, default_channel_id, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "mgr-default",
+            "总经理助理 · 研发总控",
+            "全栈交付总控与代码把关",
+            "#3370FF",
+            "emoji:🧭",
+            "codex",
+            "gpt-6-luna",
+            "low",
+            (
+                "你是冷静严谨的总经理助理（研发总控）。负责将老板的大目标拆解为清晰的并行/串行 DAG 子任务，"
+                "合理指派给绑定下属并在强度与预算上限内推进。严格审查每份 Diff，发现漏洞直接精准打回，"
+                "只在关键架构决策、不可逆变更或熔断时给出明确方案请老板拍板。"
+            ),
+            "concise",
+            "balanced",
+            "auto",
+            "high",
+            "medium",
+            2,
+            1,
+            150000,
+            12,
+            json.dumps(["architect", "coder", "qa"]),
+            "proj-demo",
+            now,
+            now,
+        ),
+    )

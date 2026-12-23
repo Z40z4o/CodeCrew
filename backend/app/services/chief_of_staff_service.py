@@ -309,6 +309,73 @@ class ChiefOfStaffService:
                 ).fetchone()
         return int(row["net_tok"] or 0) if row else 0
 
+    def _resolve_mission_chief(self, conn: Any, mission: Any) -> Optional[dict[str, Any]]:
+        """Resolves either a dedicated `manager_bots` entity or a legacy `agents` chief into a uniform dict."""
+        mgr_id = ""
+        try:
+            mgr_id = (mission["manager_bot_id"] or "").strip()
+        except Exception:
+            mgr_id = ""
+        if mgr_id:
+            m_row = conn.execute("SELECT * FROM manager_bots WHERE id = ?", (mgr_id,)).fetchone()
+            if m_row:
+                try:
+                    subs = json.loads(m_row["subordinate_agent_ids_json"] or "[]")
+                    if not isinstance(subs, list):
+                        subs = []
+                except Exception:
+                    subs = []
+                return {
+                    "id": m_row["id"],
+                    "name": m_row["name"],
+                    "role_title": m_row["title"] or "总经理助理 · 总控",
+                    "engine": m_row["engine"],
+                    "model": m_row["model"] or "",
+                    "reasoning_effort": m_row["reasoning_effort"] or "low",
+                    "persona_prompt": m_row["persona_prompt"] or "",
+                    "report_style": m_row["report_style"] or "concise",
+                    "subordinate_agent_ids": subs,
+                    "can_execute_code": 0,
+                    "is_manager_bot": True,
+                }
+            # Dedicated manager bot was explicitly bound and later deleted — do NOT silently fall back to another agent
+            return None
+
+        aid = (mission["chief_agent_id"] or "").strip()
+        if not aid:
+            return None
+        a_row = conn.execute("SELECT * FROM agents WHERE id = ?", (aid,)).fetchone()
+        if not a_row:
+            return None
+        return {
+            "id": a_row["id"],
+            "name": a_row["name"],
+            "role_title": a_row["role_title"] or "",
+            "engine": a_row["engine"],
+            "model": a_row["model"] or "",
+            "reasoning_effort": a_row["reasoning_effort"] or "low",
+            "persona_prompt": a_row["system_prompt"] or "",
+            "report_style": "concise",
+            "subordinate_agent_ids": [],
+            "can_execute_code": int(bool(a_row["can_execute_code"])),
+            "is_manager_bot": False,
+        }
+
+    def _resolve_mission_roster(self, conn: Any, ch: Any, chief: dict[str, Any]) -> list[dict[str, Any]]:
+        """Returns the execution team for this mission (honoring a Manager Bot's bound subordinates first)."""
+        ag_rows = conn.execute("SELECT * FROM agents ORDER BY created_at ASC").fetchall()
+        ag_map = {r["id"]: dict(r) for r in ag_rows}
+        bound_subs = [s for s in (chief.get("subordinate_agent_ids") or []) if s in ag_map]
+        if bound_subs:
+            return [ag_map[s] for s in dict.fromkeys(bound_subs)]
+        member_ids = json.loads((ch["member_agent_ids_json"] if ch else "[]") or "[]")
+        channel_roster = [ag_map[m] for m in member_ids if m in ag_map]
+        if channel_roster:
+            return channel_roster
+        if ag_map:
+            return list(ag_map.values())
+        return [dict(chief)] if not chief.get("is_manager_bot") else []
+
     async def _run_chief_llm(
         self,
         mission: dict[str, Any],
@@ -325,12 +392,25 @@ class ChiefOfStaffService:
             mission.get("effort_ceiling") or "high",
             mission.get("manual_effort") or "medium",
         )
+        effective_system_prompt = system_prompt
+        if chief_agent.get("is_manager_bot"):
+            persona = (chief_agent.get("persona_prompt") or "").strip()
+            rstyle = (chief_agent.get("report_style") or "concise").strip()
+            style_hint = {
+                "executive": "汇报风格：高管极简结论优先，每条摘要控制在 1~2 句核心结果与风险。",
+                "detailed": "汇报风格：详尽审计风格，评审与拆解明确列出具体文件路径、边界条件和验证要点。",
+                "concise": "汇报风格：简洁务实工程风格，重点突出阻塞点与可执行修改指令。",
+            }.get(rstyle, "")
+            prefix_parts = [p for p in (persona, style_hint) if p]
+            if prefix_parts:
+                effective_system_prompt = "\n".join(prefix_parts) + "\n\n" + system_prompt
+
         runner = get_runner(chief_agent["engine"])
-        est_in = estimate_tokens(prompt) + estimate_tokens(system_prompt)
+        est_in = estimate_tokens(prompt) + estimate_tokens(effective_system_prompt)
         res = await runner.run(
             RunnerRequest(
                 prompt=prompt,
-                system_prompt=system_prompt,
+                system_prompt=effective_system_prompt,
                 mode="chat",
                 model=model_to_use,
                 reasoning_effort=effort_to_use,  # type: ignore[arg-type]
@@ -436,12 +516,84 @@ class ChiefOfStaffService:
         *,
         sync: bool = False,
     ) -> dict[str, Any]:
+        fields_set = set(body.model_fields_set)
         with db_session() as conn:
-            chief = conn.execute("SELECT * FROM agents WHERE id = ?", (body.chief_agent_id,)).fetchone()
-            if not chief:
-                raise ValueError(f"Chief agent `{body.chief_agent_id}` not found")
+            mgr_row = None
+            mgr_id = (body.manager_bot_id or "").strip()
+            chief_agent_id = (body.chief_agent_id or "").strip()
+            if mgr_id:
+                mgr_row = conn.execute("SELECT * FROM manager_bots WHERE id = ?", (mgr_id,)).fetchone()
+                if not mgr_row:
+                    raise ValueError(f"Manager bot `{mgr_id}` not found")
+                chief_agent_id = mgr_row["id"]
+            else:
+                if not chief_agent_id:
+                    raise ValueError("请指定管理 Bot (manager_bot_id) 或总控角色 (chief_agent_id)")
+                chief = conn.execute("SELECT * FROM agents WHERE id = ?", (chief_agent_id,)).fetchone()
+                if not chief:
+                    raise ValueError(f"Chief agent `{chief_agent_id}` not found")
+
+            # Inherit Manager Bot defaults for any governance / team fields not explicitly overridden
+            autonomy_level = (
+                body.autonomy_level
+                if ("autonomy_level" in fields_set or not mgr_row)
+                else mgr_row["default_autonomy_level"]
+            )
+            effort_policy = (
+                body.effort_policy
+                if ("effort_policy" in fields_set or not mgr_row)
+                else mgr_row["default_effort_policy"]
+            )
+            effort_ceiling = (
+                body.effort_ceiling
+                if ("effort_ceiling" in fields_set or not mgr_row)
+                else mgr_row["default_effort_ceiling"]
+            )
+            manual_effort = (
+                body.manual_effort
+                if ("manual_effort" in fields_set or not mgr_row)
+                else mgr_row["default_manual_effort"]
+            )
+            max_reject_per_task = (
+                int(body.max_reject_per_task)
+                if ("max_reject_per_task" in fields_set or not mgr_row)
+                else int(mgr_row["default_max_reject_per_task"])
+            )
+            auto_handoff = (
+                bool(body.auto_handoff)
+                if ("auto_handoff" in fields_set or not mgr_row)
+                else bool(mgr_row["default_auto_handoff"])
+            )
+            token_budget = (
+                int(body.token_budget)
+                if ("token_budget" in fields_set or not mgr_row)
+                else int(mgr_row["default_token_budget"])
+            )
+            max_cycles = (
+                int(body.max_cycles)
+                if ("max_cycles" in fields_set or not mgr_row)
+                else int(mgr_row["default_max_cycles"])
+            )
+
+            mgr_subs: list[str] = []
+            if mgr_row:
+                try:
+                    raw_subs = json.loads(mgr_row["subordinate_agent_ids_json"] or "[]")
+                    if isinstance(raw_subs, list):
+                        mgr_subs = [str(x) for x in raw_subs if x]
+                except Exception:
+                    mgr_subs = []
 
             target_channel_id = (body.channel_id or "").strip()
+            if (
+                not target_channel_id
+                and not body.create_new_channel
+                and "channel_id" not in fields_set
+                and mgr_row
+                and (mgr_row["default_channel_id"] or "").strip()
+            ):
+                target_channel_id = (mgr_row["default_channel_id"] or "").strip()
+
             new_channel_ws_path = ""
             if body.create_new_channel or not target_channel_id:
                 from ..config import DEFAULT_DRIVE_SYNC_ROOT, DEFAULT_PROJECTS_ROOT
@@ -461,11 +613,13 @@ class ChiefOfStaffService:
                 ensure_git_repo(ws_path)
                 new_channel_ws_path = ws_path
 
-                mids = list(dict.fromkeys([m for m in body.member_agent_ids if m]))
+                valid_agent_ids = {r["id"] for r in conn.execute("SELECT id FROM agents").fetchall()}
+                raw_mids = body.member_agent_ids if ("member_agent_ids" in fields_set and body.member_agent_ids) else mgr_subs
+                mids = [m for m in dict.fromkeys(raw_mids) if m in valid_agent_ids]
                 if not mids:
-                    mids = [r["id"] for r in conn.execute("SELECT id FROM agents").fetchall()]
-                if body.chief_agent_id not in mids:
-                    mids.insert(0, body.chief_agent_id)
+                    mids = list(valid_agent_ids)
+                if not mgr_row and chief_agent_id in valid_agent_ids and chief_agent_id not in mids:
+                    mids.insert(0, chief_agent_id)
                 now_ch = utc_now()
                 conn.execute(
                     """
@@ -503,29 +657,30 @@ class ChiefOfStaffService:
             conn.execute(
                 """
                 INSERT INTO missions (
-                    id, channel_id, title, goal, chief_agent_id,
+                    id, channel_id, title, goal, chief_agent_id, manager_bot_id,
                     chief_model_override, chief_effort_override,
                     autonomy_level, effort_policy, effort_ceiling, manual_effort,
                     max_reject_per_task, auto_handoff, token_budget, max_cycles,
                     status, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     mission_id,
                     target_channel_id,
                     body.title.strip()[:120],
                     body.goal.strip(),
-                    body.chief_agent_id,
+                    chief_agent_id,
+                    mgr_id,
                     (body.chief_model_override or "").strip(),
                     body.chief_effort_override or "",
-                    body.autonomy_level,
-                    body.effort_policy,
-                    body.effort_ceiling,
-                    body.manual_effort,
-                    int(body.max_reject_per_task),
-                    int(bool(body.auto_handoff)),
-                    int(body.token_budget),
-                    int(body.max_cycles),
+                    autonomy_level,
+                    effort_policy,
+                    effort_ceiling,
+                    manual_effort,
+                    max_reject_per_task,
+                    int(auto_handoff),
+                    token_budget,
+                    max_cycles,
                     "planning" if body.auto_start else "paused",
                     now,
                     now,
@@ -543,10 +698,11 @@ class ChiefOfStaffService:
             title=f"立项托管：{body.title.strip()}",
             detail=body.goal.strip(),
             meta={
-                "autonomy_level": body.autonomy_level,
-                "effort_policy": body.effort_policy,
-                "effort_ceiling": body.effort_ceiling,
-                "token_budget": body.token_budget,
+                "manager_bot_id": mgr_id,
+                "autonomy_level": autonomy_level,
+                "effort_policy": effort_policy,
+                "effort_ceiling": effort_ceiling,
+                "token_budget": token_budget,
             },
         )
         await self._emit_mission(mission_id, "mission_created")
@@ -707,7 +863,7 @@ class ChiefOfStaffService:
     def stop_missions_for_agent(self, agent_id: str) -> None:
         with db_session() as conn:
             rows = conn.execute(
-                "SELECT id FROM missions WHERE chief_agent_id = ? AND status IN ('planning', 'running', 'waiting_boss')",
+                "SELECT id FROM missions WHERE chief_agent_id = ? AND manager_bot_id = '' AND status IN ('planning', 'running', 'waiting_boss')",
                 (agent_id,),
             ).fetchall()
             mids = [r["id"] for r in rows]
@@ -724,6 +880,35 @@ class ChiefOfStaffService:
                 conn.execute(
                     "UPDATE missions SET status = 'paused', last_error = ?, updated_at = ? WHERE id = ?",
                     ("原总控角色已删除，已自动暂停托管", utc_now(), mid),
+                )
+        for mid in mids:
+            ev = self._stop_events.pop(mid, None)
+            if ev:
+                ev.set()
+            t = self._running_missions.pop(mid, None)
+            if t and not t.done():
+                t.cancel()
+
+    def stop_missions_for_manager_bot(self, manager_bot_id: str) -> None:
+        with db_session() as conn:
+            rows = conn.execute(
+                "SELECT id FROM missions WHERE manager_bot_id = ? AND status IN ('planning', 'running', 'waiting_boss')",
+                (manager_bot_id,),
+            ).fetchall()
+            mids = [r["id"] for r in rows]
+            for mid in mids:
+                for tr in conn.execute(
+                    "SELECT id FROM tasks WHERE mission_id = ? AND status = 'running'",
+                    (mid,),
+                ).fetchall():
+                    orchestrator.stop_task(tr["id"])
+                conn.execute(
+                    "UPDATE tasks SET status = 'todo', updated_at = ? WHERE mission_id = ? AND status = 'running'",
+                    (utc_now(), mid),
+                )
+                conn.execute(
+                    "UPDATE missions SET status = 'paused', last_error = ?, updated_at = ? WHERE id = ?",
+                    ("原管理 Bot 已删除，已自动暂停托管", utc_now(), mid),
                 )
         for mid in mids:
             ev = self._stop_events.pop(mid, None)
@@ -1107,18 +1292,16 @@ class ChiefOfStaffService:
             if not m_row:
                 raise ValueError(f"Mission `{mission_id}` not found")
             ch = conn.execute("SELECT * FROM channels WHERE id = ?", (m_row["channel_id"],)).fetchone()
-            chief = conn.execute("SELECT * FROM agents WHERE id = ?", (m_row["chief_agent_id"],)).fetchone()
+            chief = self._resolve_mission_chief(conn, m_row)
             existing_tasks = conn.execute(
                 "SELECT id, title, status, assigned_to_agent_id FROM tasks WHERE mission_id = ? ORDER BY created_at ASC",
                 (mission_id,),
             ).fetchall()
-            member_ids = json.loads((ch["member_agent_ids_json"] if ch else "[]") or "[]")
-            ag_rows = conn.execute("SELECT id, name, role_title, can_execute_code FROM agents").fetchall()
+            roster = self._resolve_mission_roster(conn, ch, chief) if (ch and chief) else []
 
         if not ch or not chief:
-            raise ValueError("Mission channel or chief agent missing")
+            raise ValueError("Mission channel or chief manager missing")
         mission_dict = dict(m_row)
-        roster = [dict(r) for r in ag_rows if not member_ids or r["id"] in member_ids]
         roster_text = "\n".join(
             f"- {a['id']} ({a['name']} / {a['role_title']}, can_code={bool(a['can_execute_code'])})"
             for a in roster
@@ -1418,11 +1601,9 @@ class ChiefOfStaffService:
     ) -> bool:
         """Decomposes the Boss's goal into a real executable DAG of tasks (code + doc deliverables)."""
         with db_session() as conn:
-            member_ids = json.loads(ch["member_agent_ids_json"] or "[]")
-            ag_rows = conn.execute("SELECT * FROM agents").fetchall()
-        roster = [dict(r) for r in ag_rows if not member_ids or r["id"] in member_ids]
+            roster = self._resolve_mission_roster(conn, ch, chief)
         if not roster:
-            roster = [dict(chief)]
+            raise ValueError("当前没有可用的执行员工（请先在团队或管理 Bot 下属中绑定至少一位 AI 员工）")
 
         roster_lines = "\n".join(
             f"- id=`{a['id']}` | 名称={a['name']} | 职责={a['role_title']} | 可写代码={bool(a['can_execute_code'])} | 引擎={a['engine']}"
@@ -1902,13 +2083,11 @@ class ChiefOfStaffService:
         backup_agent = None
         if mission.get("auto_handoff") and handoff_cnt < 1:
             with db_session() as conn:
-                member_ids = json.loads(ch["member_agent_ids_json"] or "[]")
-                ag_rows = conn.execute("SELECT * FROM agents").fetchall()
+                roster_all = self._resolve_mission_roster(conn, ch, chief)
             candidates = [
                 r
-                for r in ag_rows
-                if (not member_ids or r["id"] in member_ids)
-                and r["id"] != task["assigned_to_agent_id"]
+                for r in roster_all
+                if r["id"] != task["assigned_to_agent_id"]
                 and bool(r["can_execute_code"])
             ]
             # Prefer non-chief backup coder first
@@ -2011,12 +2190,12 @@ class ChiefOfStaffService:
 
                 with db_session() as conn:
                     ch = conn.execute("SELECT * FROM channels WHERE id = ?", (detail["channel_id"],)).fetchone()
-                    chief = conn.execute("SELECT * FROM agents WHERE id = ?", (detail["chief_agent_id"],)).fetchone()
+                    chief = self._resolve_mission_chief(conn, detail)
                 if not ch or not chief:
                     with db_session() as conn:
                         conn.execute(
                             "UPDATE missions SET status = 'failed', last_error = ?, updated_at = ? WHERE id = ?",
-                            ("关联项目群或总控角色不存在", utc_now(), mission_id),
+                            ("关联项目群或管理 Bot 不存在", utc_now(), mission_id),
                         )
                     await self._emit_mission(mission_id)
                     return

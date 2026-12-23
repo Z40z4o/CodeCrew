@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import FRONTEND_DIST_DIR
 from .database import init_db
-from .routers import agents, channels, integrations, mcp, memories, missions, skills, system_tools, tasks, usage
+from .routers import agents, channels, integrations, manager_bots, mcp, memories, missions, skills, system_tools, tasks, usage
 from .services.orchestrator import orchestrator
 
 
@@ -79,6 +79,7 @@ app.include_router(channels.router)
 app.include_router(agents.router)
 app.include_router(tasks.router)
 app.include_router(missions.router)
+app.include_router(manager_bots.router)
 app.include_router(memories.router)
 app.include_router(skills.router)
 app.include_router(usage.router)

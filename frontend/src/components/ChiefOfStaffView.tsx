@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowRight,
   BookmarkCheck,
+  Bot,
   CheckCircle2,
   Compass,
   Copy,
@@ -17,12 +18,12 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Rocket,
   Send,
   ShieldAlert,
   Sparkles,
   Square,
   Trash2,
-  UserPlus,
   X,
 } from "lucide-react";
 import { api } from "../api";
@@ -33,17 +34,20 @@ import type {
   Channel,
   EffortPolicyType,
   EffortType,
+  ManagerBot,
   MissionCheckpoint,
   MissionDetail,
   MissionStatusType,
   MissionSummary,
 } from "../types";
 import {
+  MANAGER_BOT_PRESETS,
   MISSION_TEMPLATES,
-  type AgentPresetId,
+  type ManagerBotPresetId,
   type MissionTemplate,
 } from "../utils/missionTemplates";
 import { AgentAvatar } from "./AgentAvatar";
+import { ManagerBotWorkspace, NewManagerBotModal } from "./ManagerBotPanel";
 import { NewMissionModal } from "./NewMissionModal";
 import { TaskDagFlow } from "./TaskDagFlow";
 
@@ -51,11 +55,15 @@ interface ChiefOfStaffViewProps {
   channels: Channel[];
   activeChannel: Channel | null;
   agents: Agent[];
+  managerBots: ManagerBot[];
   missions: MissionSummary[];
+  agyModels: string[];
+  codexModels: string[];
+  claudeModels?: string[];
+  codexModelEfforts: Record<string, EffortType[]>;
   missionVersion?: number;
   pendingLaunchChannelId?: string | null;
   onConsumeLaunchChannel?: () => void;
-  onOpenNewAgent?: (preset?: AgentPresetId) => void;
   onRefreshAll: () => Promise<void>;
   onOpenChannelChat: (channelId: string) => void;
   onOpenTaskDetail: (taskId: string, channelId: string) => void;
@@ -88,22 +96,34 @@ export function ChiefOfStaffView({
   channels,
   activeChannel,
   agents,
+  managerBots,
   missions,
+  agyModels,
+  codexModels,
+  claudeModels = [],
+  codexModelEfforts,
   missionVersion = 0,
   pendingLaunchChannelId = null,
   onConsumeLaunchChannel,
-  onOpenNewAgent,
   onRefreshAll,
   onOpenChannelChat,
   onOpenTaskDetail,
 }: ChiefOfStaffViewProps) {
   const { isEn, tr } = useI18n();
+  const [subTab, setSubTab] = useState<"managers" | "missions">(() =>
+    missions.length > 0 ? "missions" : "managers"
+  );
+  const [selectedManagerId, setSelectedManagerId] = useState<string>("");
+  const [showCreateManager, setShowCreateManager] = useState(false);
+  const [newMgrPresetId, setNewMgrPresetId] = useState<ManagerBotPresetId | null>("delivery");
+
   const [selectedId, setSelectedId] = useState<string>("");
   const [detail, setDetail] = useState<MissionDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [launchTemplateId, setLaunchTemplateId] = useState<MissionTemplate["id"] | null>(null);
   const [launchChannelId, setLaunchChannelId] = useState<string | null>(null);
+  const [launchManagerBotId, setLaunchManagerBotId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
 
@@ -120,26 +140,51 @@ export function ChiefOfStaffView({
   const detailReqSeqRef = useRef(0);
 
   const openCreateModal = useCallback(
-    (tplId: MissionTemplate["id"] | null = null, chId: string | null = null) => {
+    (
+      tplId: MissionTemplate["id"] | null = null,
+      chId: string | null = null,
+      mgrId: string | null = null
+    ) => {
       setLaunchTemplateId(tplId);
       setLaunchChannelId(chId);
+      setLaunchManagerBotId(mgrId);
       setShowCreate(true);
     },
     []
   );
 
+  const openCreateManagerModal = useCallback((preset: ManagerBotPresetId = "delivery") => {
+    setNewMgrPresetId(preset);
+    setShowCreateManager(true);
+  }, []);
+
+  useEffect(() => {
+    if (!selectedManagerId && managerBots.length > 0) {
+      setSelectedManagerId(managerBots[0].id);
+    } else if (
+      selectedManagerId &&
+      managerBots.length > 0 &&
+      !managerBots.some((b) => b.id === selectedManagerId)
+    ) {
+      setSelectedManagerId(managerBots[0].id);
+    } else if (managerBots.length === 0) {
+      setSelectedManagerId("");
+    }
+  }, [managerBots, selectedManagerId]);
+
   useEffect(() => {
     if (!pendingLaunchChannelId) return;
+    setSubTab("missions");
     const existingForCh = missions.find(
       (m) => m.channel_id === pendingLaunchChannelId && m.status !== "completed" && m.status !== "stopped"
     );
     if (existingForCh) {
       setSelectedId(existingForCh.id);
     } else {
-      openCreateModal(null, pendingLaunchChannelId);
+      openCreateModal(null, pendingLaunchChannelId, selectedManagerId || managerBots[0]?.id || null);
     }
     onConsumeLaunchChannel?.();
-  }, [missions, onConsumeLaunchChannel, openCreateModal, pendingLaunchChannelId]);
+  }, [managerBots, missions, onConsumeLaunchChannel, openCreateModal, pendingLaunchChannelId, selectedManagerId]);
 
   useEffect(() => {
     if (!selectedId && missions.length > 0) {
@@ -181,18 +226,37 @@ export function ChiefOfStaffView({
   }, [selectedId, missionVersion, loadDetail]);
 
   const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
+  const managerMap = useMemo(() => new Map(managerBots.map((b) => [b.id, b])), [managerBots]);
   const channelMap = useMemo(() => new Map(channels.map((c) => [c.id, c])), [channels]);
+  const activeManagerBot = selectedManagerId ? managerMap.get(selectedManagerId) || null : null;
 
   const handleMissionCreated = async (created: MissionDetail) => {
     setShowCreate(false);
     setLaunchTemplateId(null);
     setLaunchChannelId(null);
+    setLaunchManagerBotId(null);
+    setSubTab("missions");
     setSelectedId(created.id);
     setDetail(created);
     setNotice(
       tr(
         `总控托管目标「${created.title}」已立项启动，总控正在拆解 DAG 任务...`,
         `Chief of Staff mission "${created.title}" launched — decomposing tasks...`
+      )
+    );
+    await onRefreshAll();
+  };
+
+  const handleManagerBotCreated = async (created: ManagerBot) => {
+    setShowCreateManager(false);
+    setSelectedManagerId(created.id);
+    if (!showCreate) {
+      setSubTab("managers");
+    }
+    setNotice(
+      tr(
+        `专属管理 Bot「${created.name}」已创建，可直接给它下发大目标`,
+        `Manager Bot "${created.name}" created — ready to run missions`
       )
     );
     await onRefreshAll();
@@ -279,9 +343,9 @@ export function ChiefOfStaffView({
 
   return (
     <div data-testid="chief-of-staff-view" className="flex-1 flex h-full min-w-0 bg-white">
-      {/* Left Mission List */}
+      {/* Left Navigation Sidebar: Manager Bots | Missions */}
       <aside className="w-[310px] shrink-0 border-r border-[#E5E6EB] bg-[#FAFAFB] flex flex-col">
-        <div className="p-4 border-b border-[#E5E6EB] space-y-2.5">
+        <div className="p-4 border-b border-[#E5E6EB] space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <div className="w-7 h-7 rounded-lg bg-[#EBF2FF] text-[#3370FF] flex items-center justify-center shrink-0">
@@ -289,26 +353,153 @@ export function ChiefOfStaffView({
               </div>
               <div className="min-w-0">
                 <h2 className="text-[14.5px] font-semibold text-[#1F2329] truncate">
-                  {tr("总控助理托管", "Chief of Staff")}
+                  {tr("总控管理中心", "Chief of Staff")}
                 </h2>
                 <p className="text-[11px] text-[#8F959E] truncate">
-                  {tr("自主派活 · 审改打回 · 关键拍板", "Delegate · Review · Human Checkpoints")}
+                  {tr("专职管理 Bot · 目标托管 · 拍板", "Manager Bots · Missions · Sign-off")}
                 </p>
               </div>
             </div>
+            {subTab === "managers" ? (
+              <button
+                type="button"
+                data-testid="new-manager-bot-btn"
+                onClick={() => openCreateManagerModal("delivery")}
+                className="h-7 px-2.5 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] text-white text-[12px] font-medium inline-flex items-center gap-1 shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" /> {tr("管理 Bot", "Manager")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="new-mission-btn"
+                onClick={() => openCreateModal()}
+                className="h-7 px-2.5 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] text-white text-[12px] font-medium inline-flex items-center gap-1 shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" /> {tr("新目标", "New")}
+              </button>
+            )}
+          </div>
+
+          {/* Dedicated 2-Tab Switcher: Manager Bots vs Missions */}
+          <div className="grid grid-cols-2 rounded-xl bg-[#EBEDF0]/70 p-0.5 text-[12px]">
             <button
               type="button"
-              data-testid="new-mission-btn"
-              onClick={() => openCreateModal()}
-              className="h-7 px-2.5 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] text-white text-[12px] font-medium inline-flex items-center gap-1 shrink-0"
+              data-testid="chief-tab-managers"
+              onClick={() => setSubTab("managers")}
+              className={`h-7 rounded-lg font-medium inline-flex items-center justify-center gap-1.5 transition ${
+                subTab === "managers"
+                  ? "bg-white text-[#3370FF] shadow-xs"
+                  : "text-[#646A73] hover:text-[#1F2329]"
+              }`}
             >
-              <Plus className="w-3.5 h-3.5" /> {tr("新目标", "New")}
+              <Bot className="w-3.5 h-3.5" />
+              <span>{tr("管理 Bot", "Managers")}</span>
+              <span className="text-[10.5px] font-mono opacity-75">({managerBots.length})</span>
+            </button>
+            <button
+              type="button"
+              data-testid="chief-tab-missions"
+              onClick={() => setSubTab("missions")}
+              className={`h-7 rounded-lg font-medium inline-flex items-center justify-center gap-1.5 transition ${
+                subTab === "missions"
+                  ? "bg-white text-[#3370FF] shadow-xs"
+                  : "text-[#646A73] hover:text-[#1F2329]"
+              }`}
+            >
+              <Compass className="w-3.5 h-3.5" />
+              <span>{tr("托管目标", "Missions")}</span>
+              <span className="text-[10.5px] font-mono opacity-75">({missions.length})</span>
             </button>
           </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
-          {missions.length === 0 ? (
+          {subTab === "managers" ? (
+            managerBots.length === 0 ? (
+              <div className="p-5 rounded-xl border border-dashed border-[#DEE0E3] bg-white text-center space-y-2.5 my-4">
+                <Bot className="w-7 h-7 text-[#3370FF] mx-auto" />
+                <div className="text-[13px] font-medium text-[#1F2329]">
+                  {tr("还没有专属管理 Bot", "No Manager Bots Yet")}
+                </div>
+                <p className="text-[11.5px] text-[#646A73] leading-relaxed">
+                  {tr(
+                    "创建一个总经理助理（管理 Bot），绑定下属开发/QA 与默认护栏，之后一键下发大目标即可自动推进。",
+                    "Create a dedicated Manager Bot with bound coding subordinates & default guardrails to supervise missions."
+                  )}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => openCreateManagerModal("delivery")}
+                  className="h-8 px-3.5 rounded-lg bg-[#3370FF] hover:bg-[#245BDB] text-white text-[12px] font-medium inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" /> {tr("创建首个管理 Bot", "Create Manager Bot")}
+                </button>
+              </div>
+            ) : (
+              managerBots.map((mb) => {
+                const active = mb.id === selectedManagerId;
+                return (
+                  <div
+                    key={mb.id}
+                    data-testid={`mgr-card-${mb.id}`}
+                    onClick={() => setSelectedManagerId(mb.id)}
+                    className={`group p-3 rounded-xl border cursor-pointer transition space-y-2 ${
+                      active
+                        ? "bg-[#EBF2FF] border-[#3370FF]/50"
+                        : "bg-white border-[#E5E6EB] hover:border-[#C9CDD4]"
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <AgentAvatar
+                        agent={{
+                          name: mb.name,
+                          avatar_color: mb.avatar_color,
+                          avatar_url: mb.avatar_url,
+                        }}
+                        size="sm"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[13px] font-semibold text-[#1F2329] truncate">
+                            {mb.name}
+                          </span>
+                          {mb.pending_checkpoints_count > 0 && (
+                            <span className="px-1.5 py-0.2 rounded-full bg-[#FEF3C7] text-[#B45309] text-[10px] font-semibold shrink-0">
+                              ⏳ {mb.pending_checkpoints_count}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[#646A73] truncate">{mb.title}</div>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between text-[10.5px] text-[#8F959E] font-mono">
+                      <span className="truncate">
+                        {mb.default_autonomy_level} · cap:{mb.default_effort_ceiling}
+                      </span>
+                      <span className="shrink-0">
+                        {tr(
+                          `下属 ${mb.subordinate_agent_ids.length || agents.length} · 托管 ${mb.total_missions_count}`,
+                          `${mb.subordinate_agent_ids.length || agents.length} subs · ${mb.total_missions_count} msn`
+                        )}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openCreateModal(null, null, mb.id);
+                      }}
+                      className="w-full h-7 rounded-lg bg-white hover:bg-[#3370FF] text-[#3370FF] hover:text-white border border-[#3370FF]/30 text-[11.5px] font-medium inline-flex items-center justify-center gap-1 transition"
+                    >
+                      <Rocket className="w-3 h-3" />
+                      {tr("给它下发大目标", "Launch Mission")}
+                    </button>
+                  </div>
+                );
+              })
+            )
+          ) : missions.length === 0 ? (
             <div className="p-5 rounded-xl border border-dashed border-[#DEE0E3] bg-white text-center space-y-2.5 my-4">
               <Sparkles className="w-7 h-7 text-[#3370FF] mx-auto" />
               <div className="text-[13px] font-medium text-[#1F2329]">
@@ -417,7 +608,77 @@ export function ChiefOfStaffView({
           </div>
         )}
 
-        {!detail ? (
+        {subTab === "managers" ? (
+          activeManagerBot ? (
+            <ManagerBotWorkspace
+              bot={activeManagerBot}
+              agents={agents}
+              channels={channels}
+              missions={missions}
+              agyModels={agyModels}
+              codexModels={codexModels}
+              claudeModels={claudeModels}
+              codexModelEfforts={codexModelEfforts}
+              onSaved={async () => {
+                await onRefreshAll();
+              }}
+              onDeleted={async () => {
+                setSelectedManagerId("");
+                setNotice(tr("已删除该管理 Bot", "Manager Bot deleted"));
+                await onRefreshAll();
+              }}
+              onLaunchMission={(mb) => openCreateModal(null, null, mb.id)}
+              onSelectMission={(mid) => {
+                setSelectedId(mid);
+                setSubTab("missions");
+              }}
+            />
+          ) : (
+            <div data-testid="manager-bot-empty-hub" className="max-w-4xl mx-auto py-6 space-y-5">
+              <div className="p-6 rounded-2xl bg-white border border-[#E5E6EB] space-y-3">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EBF2FF] text-[#3370FF] text-[11px] font-medium">
+                  <Bot className="w-3.5 h-3.5" />
+                  {tr("独立管理 Bot 中心", "Dedicated Manager Bot Studio")}
+                </div>
+                <h1 className="text-[20px] font-semibold text-[#1F2329]">
+                  {tr("先配一位专属「管理 Bot（总经理助理）」", "Create Your Dedicated Manager Bot")}
+                </h1>
+                <p className="text-[12.5px] text-[#646A73] max-w-2xl">
+                  {tr(
+                    "管理 Bot 与普通聊天员工分离：专门负责拆解大目标、调度绑定下属、审 Diff 打回与汇报。选一个管理原型一键创建：",
+                    "Manager Bots are dedicated supervision entities separate from chat workers — pick an archetype below to spin one up in 1 click:"
+                  )}
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2">
+                  {MANAGER_BOT_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => openCreateManagerModal(p.id)}
+                      className="group p-4 rounded-2xl bg-[#FAFAFB] hover:bg-white border border-[#E5E6EB] hover:border-[#3370FF] text-left transition space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[14px] font-semibold text-[#1F2329] group-hover:text-[#3370FF]">
+                          {p.emoji} {isEn ? p.nameEn : p.nameZh}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-[#EBF2FF] text-[#3370FF] text-[10px] font-medium">
+                          {isEn ? p.badgeEn : p.badgeZh}
+                        </span>
+                      </div>
+                      <p className="text-[12px] text-[#646A73] leading-relaxed">
+                        {isEn ? p.taglineEn : p.taglineZh}
+                      </p>
+                      <div className="text-[11px] text-[#3370FF] font-medium inline-flex items-center gap-0.5 pt-1">
+                        {tr("基于此原型创建", "Create from preset")}
+                        <ArrowRight className="w-3 h-3" />
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )
+        ) : !detail ? (
           loadingDetail ? (
             <div className="h-full flex items-center justify-center">
               <Loader2 className="w-6 h-6 animate-spin text-[#3370FF]" />
@@ -443,16 +704,14 @@ export function ChiefOfStaffView({
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    {onOpenNewAgent && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenNewAgent("chief")}
-                        className="h-8 px-3 rounded-lg bg-[#F5F6F7] hover:bg-[#EBEDF0] text-[#1F2329] text-[12px] font-medium inline-flex items-center gap-1.5"
-                      >
-                        <UserPlus className="w-3.5 h-3.5 text-[#3370FF]" />
-                        {tr("新建专职总控 Bot", "Create Chief Bot")}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => openCreateManagerModal("delivery")}
+                      className="h-8 px-3 rounded-lg bg-[#F5F6F7] hover:bg-[#EBEDF0] text-[#1F2329] text-[12px] font-medium inline-flex items-center gap-1.5"
+                    >
+                      <Bot className="w-3.5 h-3.5 text-[#3370FF]" />
+                      {tr("新建专职管理 Bot", "Create Manager Bot")}
+                    </button>
                     <button
                       type="button"
                       onClick={() => openCreateModal()}
@@ -584,13 +843,45 @@ export function ChiefOfStaffView({
                     {detail.goal}
                   </p>
                   <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-[#646A73] pt-0.5">
-                    <span className="inline-flex items-center gap-1.5">
-                      <AgentAvatar agent={agentMap.get(detail.chief_agent_id)} size="xs" />
-                      {tr("总控助理：", "Chief: ")}
-                      <strong className="text-[#1F2329]">
-                        {agentMap.get(detail.chief_agent_id)?.name || detail.chief_agent_id}
-                      </strong>
-                    </span>
+                    {(() => {
+                      const mgr = detail.manager_bot_id ? managerMap.get(detail.manager_bot_id) : undefined;
+                      const ag = agentMap.get(detail.chief_agent_id);
+                      if (mgr) {
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedManagerId(mgr.id);
+                              setSubTab("managers");
+                            }}
+                            className="inline-flex items-center gap-1.5 hover:text-[#3370FF] transition"
+                            title={tr("点击查看/调整该管理 Bot 配置", "Click to configure this Manager Bot")}
+                          >
+                            <AgentAvatar
+                              agent={{
+                                name: mgr.name,
+                                avatar_color: mgr.avatar_color,
+                                avatar_url: mgr.avatar_url,
+                              }}
+                              size="xs"
+                            />
+                            {tr("管理 Bot：", "Manager: ")}
+                            <strong className="text-[#1F2329] underline decoration-dotted">
+                              {mgr.name}
+                            </strong>
+                          </button>
+                        );
+                      }
+                      return (
+                        <span className="inline-flex items-center gap-1.5">
+                          <AgentAvatar agent={ag} size="xs" />
+                          {tr("总控助理：", "Chief: ")}
+                          <strong className="text-[#1F2329]">
+                            {ag?.name || detail.chief_agent_id}
+                          </strong>
+                        </span>
+                      );
+                    })()}
                     <button
                       type="button"
                       onClick={() => onOpenChannelChat(detail.channel_id)}
@@ -1102,15 +1393,33 @@ export function ChiefOfStaffView({
           channels={channels}
           activeChannel={activeChannel}
           agents={agents}
+          managerBots={managerBots}
+          initialManagerBotId={launchManagerBotId || selectedManagerId || managerBots[0]?.id || null}
           initialTemplateId={launchTemplateId}
           initialChannelId={launchChannelId}
           onClose={() => {
             setShowCreate(false);
             setLaunchTemplateId(null);
             setLaunchChannelId(null);
+            setLaunchManagerBotId(null);
           }}
           onCreated={handleMissionCreated}
-          onOpenNewAgent={onOpenNewAgent}
+          onOpenNewManagerBot={() => openCreateManagerModal("delivery")}
+        />
+      )}
+
+      {/* Dedicated Manager Bot Creation Modal */}
+      {showCreateManager && (
+        <NewManagerBotModal
+          agents={agents}
+          channels={channels}
+          agyModels={agyModels}
+          codexModels={codexModels}
+          claudeModels={claudeModels}
+          codexModelEfforts={codexModelEfforts}
+          initialPresetId={newMgrPresetId}
+          onClose={() => setShowCreateManager(false)}
+          onCreated={handleManagerBotCreated}
         />
       )}
     </div>

@@ -8,6 +8,7 @@ import type {
   EngineType,
   IntegrationItem,
   IntegrationProvider,
+  ManagerBot,
   McpInfo,
   McpRegisterResult,
   MemoryCategory,
@@ -17,6 +18,7 @@ import type {
   MissionDetail,
   MissionSummary,
   OrchestratorConfig,
+  ReportStyleType,
   SandboxModeType,
   SessionItem,
   SystemHealth,
@@ -397,6 +399,65 @@ export const api = {
       method: "POST",
     }),
 
+  // Phase 2: Dedicated Manager Bots (Chief of Staff Entities)
+  listManagerBots: () => req<ManagerBot[]>("/api/manager-bots"),
+  getManagerBot: (botId: string) => req<ManagerBot>(`/api/manager-bots/${botId}`),
+  createManagerBot: (payload: {
+    name: string;
+    title?: string;
+    avatar_color?: string;
+    avatar_url?: string;
+    engine?: EngineType;
+    model?: string;
+    reasoning_effort?: EffortType;
+    persona_prompt?: string;
+    report_style?: ReportStyleType;
+    default_autonomy_level?: AutonomyLevelType;
+    default_effort_policy?: EffortPolicyType;
+    default_effort_ceiling?: EffortType;
+    default_manual_effort?: EffortType;
+    default_max_reject_per_task?: number;
+    default_auto_handoff?: boolean;
+    default_token_budget?: number;
+    default_max_cycles?: number;
+    subordinate_agent_ids?: string[];
+    default_channel_id?: string;
+  }) =>
+    req<ManagerBot>("/api/manager-bots", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateManagerBot: (
+    botId: string,
+    payload: Partial<{
+      name: string;
+      title: string;
+      avatar_color: string;
+      avatar_url: string;
+      engine: EngineType;
+      model: string;
+      reasoning_effort: EffortType;
+      persona_prompt: string;
+      report_style: ReportStyleType;
+      default_autonomy_level: AutonomyLevelType;
+      default_effort_policy: EffortPolicyType;
+      default_effort_ceiling: EffortType;
+      default_manual_effort: EffortType;
+      default_max_reject_per_task: number;
+      default_auto_handoff: boolean;
+      default_token_budget: number;
+      default_max_cycles: number;
+      subordinate_agent_ids: string[];
+      default_channel_id: string;
+    }>
+  ) =>
+    req<ManagerBot>(`/api/manager-bots/${botId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteManagerBot: (botId: string) =>
+    req<{ deleted: string }>(`/api/manager-bots/${botId}`, { method: "DELETE" }),
+
   // Phase 2: Chief of Staff Missions
   listMissions: (channelId?: string) =>
     req<MissionSummary[]>(
@@ -406,7 +467,8 @@ export const api = {
   createMission: (payload: {
     title: string;
     goal: string;
-    chief_agent_id: string;
+    chief_agent_id?: string;
+    manager_bot_id?: string | null;
     chief_model_override?: string;
     chief_effort_override?: EffortType | null;
     channel_id?: string | null;

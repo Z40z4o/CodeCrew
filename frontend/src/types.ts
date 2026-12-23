@@ -22,6 +22,7 @@ export type CheckpointKindType =
   | "circuit_breaker"
   | "final_delivery";
 export type CheckpointStatusType = "pending" | "resolved" | "dismissed";
+export type ReportStyleType = "concise" | "detailed" | "executive";
 
 export interface Agent {
   id: string;
@@ -307,12 +308,41 @@ export interface MissionEvent {
   created_at: string;
 }
 
+export interface ManagerBot {
+  id: string;
+  name: string;
+  title: string;
+  avatar_color: string;
+  avatar_url: string;
+  engine: EngineType;
+  model: string;
+  reasoning_effort: EffortType;
+  persona_prompt: string;
+  report_style: ReportStyleType;
+  default_autonomy_level: AutonomyLevelType;
+  default_effort_policy: EffortPolicyType;
+  default_effort_ceiling: EffortType;
+  default_manual_effort: EffortType;
+  default_max_reject_per_task: number;
+  default_auto_handoff: boolean;
+  default_token_budget: number;
+  default_max_cycles: number;
+  subordinate_agent_ids: string[];
+  default_channel_id: string;
+  created_at: string;
+  updated_at: string;
+  active_missions_count: number;
+  total_missions_count: number;
+  pending_checkpoints_count: number;
+}
+
 export interface MissionSummary {
   id: string;
   channel_id: string;
   title: string;
   goal: string;
   chief_agent_id: string;
+  manager_bot_id?: string;
   chief_model_override: string;
   chief_effort_override: string;
   autonomy_level: AutonomyLevelType;

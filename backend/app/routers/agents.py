@@ -235,4 +235,15 @@ def delete_agent(agent_id: str):
                     "UPDATE channels SET member_agent_ids_json = ? WHERE id = ?",
                     (json.dumps(filtered), gr["id"]),
                 )
+        mgr_rows = conn.execute(
+            "SELECT id, subordinate_agent_ids_json FROM manager_bots"
+        ).fetchall()
+        for mr in mgr_rows:
+            subs = json.loads(mr["subordinate_agent_ids_json"] or "[]")
+            if agent_id in subs:
+                filtered_subs = [s for s in subs if s != agent_id]
+                conn.execute(
+                    "UPDATE manager_bots SET subordinate_agent_ids_json = ? WHERE id = ?",
+                    (json.dumps(filtered_subs), mr["id"]),
+                )
     return {"deleted": agent_id}

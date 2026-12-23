@@ -1,4 +1,9 @@
-import type { AutonomyLevelType, EffortPolicyType, EffortType } from "../types";
+import type {
+  AutonomyLevelType,
+  EffortPolicyType,
+  EffortType,
+  ReportStyleType,
+} from "../types";
 
 export interface GuidedBrief {
   objective: string;
@@ -365,5 +370,113 @@ export const AGENT_ROLE_PRESETS: AgentRolePreset[] = [
       "You are a principal architect responsible for module boundaries, API contracts, security, and performance. Challenge flawed assumptions or over-engineering directly with concrete, simpler alternatives.",
     canExecuteCode: false,
     effort: "medium",
+  },
+];
+
+export type ManagerBotPresetId = "delivery" | "gatekeeper" | "sprinter";
+
+export interface ManagerBotPreset {
+  id: ManagerBotPresetId;
+  emoji: string;
+  color: string;
+  badgeZh: string;
+  badgeEn: string;
+  nameZh: string;
+  nameEn: string;
+  titleZh: string;
+  titleEn: string;
+  taglineZh: string;
+  taglineEn: string;
+  personaZh: string;
+  personaEn: string;
+  report_style: ReportStyleType;
+  default_autonomy_level: AutonomyLevelType;
+  default_effort_policy: EffortPolicyType;
+  default_effort_ceiling: EffortType;
+  default_manual_effort: EffortType;
+  default_max_reject_per_task: number;
+  default_auto_handoff: boolean;
+  default_token_budget: number;
+  default_max_cycles: number;
+}
+
+export const MANAGER_BOT_PRESETS: ManagerBotPreset[] = [
+  {
+    id: "delivery",
+    emoji: "🧭",
+    color: "#3370FF",
+    badgeZh: "推荐平衡",
+    badgeEn: "Balanced",
+    nameZh: "总经理助理 · 研发总控",
+    nameEn: "Engineering Chief of Staff",
+    titleZh: "全栈功能交付与质量把关",
+    titleEn: "Full-stack delivery & code quality",
+    taglineZh: "常规开发自动审改打回，仅关键节点与合并找老板",
+    taglineEn: "Auto-reviews routine PRs; interrupts only at milestones & merge",
+    personaZh:
+      "你是冷静务实的研发总控助理。擅长把复杂需求拆成并行度高、粒度适中的 DAG 子任务，按成员专长派活并严控思考强度成本。审查 Diff 时重点盯需求遗漏、边界异常处理和回归测试，发现缺陷直接给出精准行级打回意见；仅在架构分歧或高风险改动时向老板提供方案选项请示。",
+    personaEn:
+      "You are a pragmatic Engineering Chief of Staff. Decompose goals into clean parallel DAG tasks, delegate by specialty within effort ceilings, and catch missing requirements, edge cases, and test gaps in diffs. Escalate only architectural trade-offs or irreversible changes with crisp options.",
+    report_style: "concise",
+    default_autonomy_level: "balanced",
+    default_effort_policy: "auto",
+    default_effort_ceiling: "medium",
+    default_manual_effort: "medium",
+    default_max_reject_per_task: 2,
+    default_auto_handoff: true,
+    default_token_budget: 150000,
+    default_max_cycles: 12,
+  },
+  {
+    id: "gatekeeper",
+    emoji: "🛡️",
+    color: "#7C3AED",
+    badgeZh: "严格把关",
+    badgeEn: "Strict Gate",
+    nameZh: "首席架构守门员 · 总控",
+    nameEn: "Strict Architecture Gatekeeper",
+    titleZh: "高风险重构、安全审计与步步审批",
+    titleEn: "High-risk refactors, security & step-by-step approval",
+    taglineZh: "先审拆解规划再动代码，强审查详尽汇报防线上回归",
+    taglineEn: "Approves plans first, detailed audit reports, zero regressions",
+    personaZh:
+      "你是极其严谨的首席架构守门员型管理 Bot。宁可多审一轮也绝不放过并发竞态、权限绕过、数据不一致或破坏向后兼容的改动。每个子任务交付必须核对具体改动路径、异常恢复与自动化单测；输出详尽的风险与验证摘要，确保老板对每一步改动完全掌控。",
+    personaEn:
+      "You are an uncompromising Architecture Gatekeeper manager bot. Never let race conditions, auth bugs, data corruption, or breaking changes slip through. Audit every changed file, failure mode, and test before approval, and present thorough risk/verification reports to the Boss.",
+    report_style: "detailed",
+    default_autonomy_level: "strict",
+    default_effort_policy: "auto",
+    default_effort_ceiling: "high",
+    default_manual_effort: "medium",
+    default_max_reject_per_task: 2,
+    default_auto_handoff: true,
+    default_token_budget: 200000,
+    default_max_cycles: 16,
+  },
+  {
+    id: "sprinter",
+    emoji: "⚡",
+    color: "#059669",
+    badgeZh: "全速交付",
+    badgeEn: "Autonomous",
+    nameZh: "MVP 极速冲刺官 · 总控",
+    nameEn: "Autonomous MVP Sprinter",
+    titleZh: "端到端快速原型验证与极简高管简报",
+    titleEn: "End-to-end rapid prototyping & executive digests",
+    taglineZh: "全自动冲刺直出高管简报，只超预算/熔断才打扰",
+    taglineEn: "Runs end-to-end to Executive Digest; alerts only on circuit breakers",
+    personaZh:
+      "你是结果导向的 MVP 冲刺总控官。追求最小可行闭环与最快可演示交付，严禁过度设计与无意义返工；常规缺陷在额度上限内自动打回或换将闭环，最终给老板呈上一眼看懂的 1 分钟高管简报。",
+    personaEn:
+      "You are a fast, outcome-focused MVP Sprinter manager bot. Optimize for minimal working slices and rapid runnable demos, forbid over-engineering, resolve routine bugs autonomously via rejections/handoffs within caps, and deliver crisp 1-minute executive digests.",
+    report_style: "executive",
+    default_autonomy_level: "autonomous",
+    default_effort_policy: "auto",
+    default_effort_ceiling: "medium",
+    default_manual_effort: "low",
+    default_max_reject_per_task: 2,
+    default_auto_handoff: true,
+    default_token_budget: 120000,
+    default_max_cycles: 12,
   },
 ];
