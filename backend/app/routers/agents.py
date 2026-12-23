@@ -209,14 +209,16 @@ def delete_agent_avatar(agent_id: str):
 
 
 @router.delete("/{agent_id}")
-def delete_agent(agent_id: str):
+async def delete_agent(agent_id: str):
     from ..services.chief_of_staff_service import chief_of_staff
+    from .manager_bots import _enrich_manager_bot_row
 
     dm_id = f"dm-{agent_id}"
     if orchestrator.is_running(dm_id):
         orchestrator.stop_channel(dm_id)
     chief_of_staff.stop_missions_for_agent(agent_id)
     _remove_avatar_files(agent_id)
+    updated_mgr_bots: list[dict] = []
     with db_session() as conn:
         res = conn.execute("DELETE FROM agents WHERE id = ?", (agent_id,))
         if res.rowcount == 0:
@@ -238,12 +240,21 @@ def delete_agent(agent_id: str):
         mgr_rows = conn.execute(
             "SELECT id, subordinate_agent_ids_json FROM manager_bots"
         ).fetchall()
+        now = utc_now()
+        affected_mgr_ids: list[str] = []
         for mr in mgr_rows:
             subs = json.loads(mr["subordinate_agent_ids_json"] or "[]")
             if agent_id in subs:
                 filtered_subs = [s for s in subs if s != agent_id]
                 conn.execute(
-                    "UPDATE manager_bots SET subordinate_agent_ids_json = ? WHERE id = ?",
-                    (json.dumps(filtered_subs), mr["id"]),
+                    "UPDATE manager_bots SET subordinate_agent_ids_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(filtered_subs), now, mr["id"]),
                 )
+                affected_mgr_ids.append(mr["id"])
+        for mid in affected_mgr_ids:
+            mrow = conn.execute("SELECT * FROM manager_bots WHERE id = ?", (mid,)).fetchone()
+            if mrow:
+                updated_mgr_bots.append(_enrich_manager_bot_row(conn, mrow))
+    for mgr_out in updated_mgr_bots:
+        await orchestrator.emit("__all__", "manager_bot_updated", {"manager_bot": mgr_out})
     return {"deleted": agent_id}

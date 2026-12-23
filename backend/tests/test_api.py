@@ -3484,6 +3484,113 @@ def test_phase2_dedicated_manager_bot_crud_inheritance_and_lifecycle(client: Tes
     assert client.get(f"/api/manager-bots/{mgr_ch_test['id']}").json()["default_channel_id"] == ""
 
 
+def test_phase2_global_review_p1_regressions(client: TestClient, tmp_path: Path):
+    """Covers P1 fixes from global code review:
+    1) ConnectionManager.broadcast('__all__', ...) deduplicates targets (no double WS delivery);
+    2) Whitespace-only manager bot names are rejected (400) on create & update;
+    3) Deleting a channel emits mission_deleted & manager_bot_updated, and deleting an agent emits manager_bot_updated.
+    """
+    import asyncio
+    from app.main import ConnectionManager
+    from app.services.orchestrator import orchestrator as _orch
+
+    # 1. ConnectionManager deduplication on channel_id == "__all__"
+    cm = ConnectionManager()
+    received: list[dict] = []
+
+    class FakeWS:
+        async def accept(self):
+            return None
+
+        async def send_json(self, payload):
+            received.append(payload)
+
+    fake_ws = FakeWS()
+
+    async def _check_dedup():
+        await cm.connect("__all__", fake_ws)  # type: ignore[arg-type]
+        await cm.broadcast("__all__", {"type": "manager_bot_updated", "id": "mgr-1"})
+        await cm.broadcast("proj-1", {"type": "mission_updated", "id": "msn-1"})
+
+    asyncio.run(_check_dedup())
+    assert len(received) == 2
+    assert received[0]["type"] == "manager_bot_updated"
+    assert received[1]["type"] == "mission_updated"
+
+    # 2. Whitespace-only Manager Bot name rejected on create and update
+    r_blank_create = client.post(
+        "/api/manager-bots",
+        json={"name": "   \t  ", "engine": "mock"},
+    )
+    assert r_blank_create.status_code == 400
+
+    mgr = client.post(
+        "/api/manager-bots",
+        json={"name": "校验总控", "engine": "mock"},
+    ).json()
+    r_blank_patch = client.patch(
+        f"/api/manager-bots/{mgr['id']}",
+        json={"name": "   "},
+    )
+    assert r_blank_patch.status_code == 400
+    assert client.get(f"/api/manager-bots/{mgr['id']}").json()["name"] == "校验总控"
+
+    # 3. Cascade WS events on delete_channel and delete_agent
+    ws_dir = tmp_path / "ws_cascade"
+    ws_dir.mkdir(parents=True, exist_ok=True)
+    ch = client.post(
+        "/api/channels",
+        json={"name": "级联广播群", "workspace_path": str(ws_dir), "member_agent_ids": ["coder"]},
+    ).json()
+    temp_ag = client.post(
+        "/api/agents",
+        json={"name": "级联临时工", "role_title": "开发", "system_prompt": "x", "engine": "mock", "can_execute_code": True},
+    ).json()
+    client.patch(
+        f"/api/manager-bots/{mgr['id']}",
+        json={"subordinate_agent_ids": ["coder", temp_ag["id"]], "default_channel_id": ch["id"]},
+    )
+    msn = client.post(
+        "/api/missions?sync=false",
+        json={"title": "级联清理目标", "goal": "测试删群广播", "manager_bot_id": mgr["id"], "auto_start": False},
+    ).json()
+
+    emitted: list[tuple[str, dict]] = []
+    orig_broadcaster = _orch._broadcast
+
+    async def _capture(cid: str, payload: dict) -> None:
+        emitted.append((cid, payload))
+        if orig_broadcaster:
+            await orig_broadcaster(cid, payload)
+
+    _orch.set_broadcaster(_capture)
+    try:
+        # Delete subordinate agent -> emits manager_bot_updated with agent stripped
+        assert client.delete(f"/api/agents/{temp_ag['id']}").status_code == 200
+        mgr_events_after_ag = [
+            p for _, p in emitted if p.get("type") == "manager_bot_updated" and p["manager_bot"]["id"] == mgr["id"]
+        ]
+        assert len(mgr_events_after_ag) >= 1
+        assert temp_ag["id"] not in mgr_events_after_ag[-1]["manager_bot"]["subordinate_agent_ids"]
+
+        emitted.clear()
+        # Delete channel -> emits mission_deleted AND manager_bot_updated with default_channel_id cleared
+        assert client.delete(f"/api/channels/{ch['id']}").status_code == 200
+        assert any(
+            p.get("type") == "mission_deleted" and p.get("mission_id") == msn["id"]
+            for _, p in emitted
+        )
+        mgr_events_after_ch = [
+            p for _, p in emitted if p.get("type") == "manager_bot_updated" and p["manager_bot"]["id"] == mgr["id"]
+        ]
+        assert len(mgr_events_after_ch) >= 1
+        assert mgr_events_after_ch[-1]["manager_bot"]["default_channel_id"] == ""
+        assert mgr_events_after_ch[-1]["manager_bot"]["total_missions_count"] == 0
+    finally:
+        _orch.set_broadcaster(orig_broadcaster)
+
+
+
 
 
 

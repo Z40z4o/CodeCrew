@@ -46,6 +46,7 @@ import type {
   Channel,
   EffortType,
   EngineType,
+  ManagerBot,
   Message,
   SandboxModeType,
   SessionItem,
@@ -69,6 +70,7 @@ interface ChatWorkspaceProps {
   onLoadOlderMessages?: () => Promise<void>;
   onLoadAroundMessage?: (msgId: number) => Promise<void>;
   agents: Agent[];
+  managerBots?: ManagerBot[];
   tasks: TaskItem[];
   sessions: SessionItem[];
   agyModels: string[];
@@ -131,6 +133,7 @@ export function ChatWorkspace({
   onLoadOlderMessages,
   onLoadAroundMessage,
   agents,
+  managerBots = [],
   tasks,
   sessions,
   agyModels,
@@ -214,6 +217,7 @@ export function ChatWorkspace({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const msgRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const agentMap = new Map(agents.map((a) => [a.id, a]));
+  const managerMap = new Map(managerBots.map((b) => [b.id, b]));
   const taskMap = new Map(tasks.map((t) => [t.id, t]));
 
   useEffect(() => {
@@ -604,8 +608,8 @@ export function ChatWorkspace({
         </div>
       )}
       {/* Feishu Top Bar */}
-      <header className="h-[58px] px-5 border-b border-[#E5E6EB] flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="min-h-[58px] px-4 py-1.5 border-b border-[#E5E6EB] flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1 basis-[260px]">
           <div className="w-8 h-8 rounded-lg bg-[#EBF2FF] text-[#3370FF] flex items-center justify-center shrink-0">
             {channel.type === "group" ? (
               <Hash className="w-4 h-4" />
@@ -613,8 +617,8 @@ export function ChatWorkspace({
               <MessageCircle className="w-4 h-4" />
             )}
           </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 min-w-0">
               <h1 className="text-[15px] font-semibold text-[#1F2329] truncate">{channel.name}</h1>
               {channel.type === "group" && (
                 <select
@@ -629,7 +633,7 @@ export function ChatWorkspace({
                     "切换项目任务执行环境：本地目录 / Docker 容器 / 云端工作",
                     "Switch task execution environment: Local Worktree / Docker / Remote"
                   )}
-                  className="h-6 px-2 rounded-full bg-[#F5F6F7] hover:bg-[#EBEDF0] border border-[#E5E6EB] text-[#646A73] text-[11px] outline-none cursor-pointer"
+                  className="h-6 px-2 rounded-full bg-[#F5F6F7] hover:bg-[#EBEDF0] border border-[#E5E6EB] text-[#646A73] text-[11px] outline-none cursor-pointer shrink-0 max-w-[160px]"
                 >
                   <option value="local_worktree">{tr("本地工作 · Git Worktree", "Local · Git Worktree")}</option>
                   <option value="docker_sandbox">{tr("Docker 容器沙箱", "Docker Sandbox")}</option>
@@ -638,7 +642,7 @@ export function ChatWorkspace({
               )}
             </div>
             {channel.type === "group" ? (
-              <div className="flex items-center gap-2 text-[11.5px] mt-0.5">
+              <div className="flex items-center gap-1.5 text-[11.5px] mt-0.5 overflow-x-auto whitespace-nowrap">
                 <button
                   type="button"
                   onClick={() => api.openFolder(channel.id, "workspace")}
@@ -646,12 +650,12 @@ export function ChatWorkspace({
                     `Agent 工作目录（点击打开）：${channel.workspace_path}`,
                     `Open agent workspace folder: ${channel.workspace_path}`
                   )}
-                  className="inline-flex items-center gap-1 text-[#646A73] hover:text-[#3370FF] transition truncate max-w-[260px]"
+                  className="inline-flex items-center gap-1 text-[#646A73] hover:text-[#3370FF] transition shrink-0"
                 >
                   <FolderOpen className="w-3.5 h-3.5 shrink-0 text-[#3370FF]" />
                   <span>{tr("打开工作区", "Workspace")}</span>
                 </button>
-                <span className="text-[#DEE0E3]">|</span>
+                <span className="text-[#DEE0E3] shrink-0">|</span>
                 <button
                   type="button"
                   onClick={onOpenArtifacts}
@@ -659,16 +663,16 @@ export function ChatWorkspace({
                     `成果交付（GitHub / Google Drive）：${channel.drive_sync_path || "点击配置"}`,
                     `Deliverables (GitHub / Drive): ${channel.drive_sync_path || "Click to configure"}`
                   )}
-                  className="inline-flex items-center gap-1 text-[#646A73] hover:text-[#3370FF] transition"
+                  className="inline-flex items-center gap-1 text-[#646A73] hover:text-[#3370FF] transition shrink-0"
                 >
                   <PackageCheck className="w-3.5 h-3.5 shrink-0 text-[#059669]" />
                   <span>
                     {tr("成果交付", "Artifacts")}
-                    {channel.github_url ? " · GitHub" : ""}
-                    {channel.drive_sync_path ? " · Drive" : ""}
+                    {channel.github_url && <span className="hidden 2xl:inline"> · GitHub</span>}
+                    {channel.drive_sync_path && <span className="hidden 2xl:inline"> · Drive</span>}
                   </span>
                 </button>
-                <span className="text-[#DEE0E3]">|</span>
+                <span className="text-[#DEE0E3] shrink-0">|</span>
                 <button
                   type="button"
                   onClick={async () => {
@@ -682,24 +686,24 @@ export function ChatWorkspace({
                     "查看并编辑项目活契约 (.hub/SPEC.md)，编码任务自动引用此契约",
                     "View & edit living project contract (.hub/SPEC.md)"
                   )}
-                  className="inline-flex items-center gap-1 text-[#646A73] hover:text-[#3370FF] transition"
+                  className="inline-flex items-center gap-1 text-[#646A73] hover:text-[#3370FF] transition shrink-0"
                 >
                   <FileText className="w-3.5 h-3.5 shrink-0 text-[#7c3aed]" />
-                  <span>{tr("项目方案 SPEC", "Project SPEC")}</span>
+                  <span>{tr("SPEC", "SPEC")}</span>
                 </button>
-                <span className="text-[#DEE0E3]">|</span>
+                <span className="text-[#DEE0E3] shrink-0">|</span>
                 <button
                   type="button"
                   onClick={handleOpenWebPreview}
                   title={tr("一键启动/打开当前工作区的本地网页或 3D 预览", "Start / open local web or 3D preview")}
-                  className="inline-flex items-center gap-1 text-[#646A73] hover:text-[#3370FF] transition"
+                  className="inline-flex items-center gap-1 text-[#646A73] hover:text-[#3370FF] transition shrink-0"
                 >
                   <Globe className="w-3.5 h-3.5 shrink-0 text-[#0284c7]" />
-                  <span>{tr("本地预览", "Live Preview")}</span>
+                  <span>{tr("预览", "Preview")}</span>
                 </button>
                 {onOpenChiefMode && (
                   <>
-                    <span className="text-[#DEE0E3]">|</span>
+                    <span className="text-[#DEE0E3] shrink-0">|</span>
                     <button
                       type="button"
                       data-testid="chat-open-chief-btn"
@@ -708,7 +712,7 @@ export function ChatWorkspace({
                         "交由总经理助理（总控 Bot）自动拆任务、派活、审 Diff 打回并汇报",
                         "Hand off a high-level goal in this channel to Chief of Staff autonomous mode"
                       )}
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#EBF2FF]/80 hover:bg-[#DCE8FF] text-[#3370FF] font-medium transition"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#EBF2FF]/80 hover:bg-[#DCE8FF] text-[#3370FF] font-medium transition shrink-0"
                     >
                       <Compass className="w-3.5 h-3.5 shrink-0" />
                       <span>{tr("总控托管", "Chief Mode")}</span>
@@ -722,7 +726,7 @@ export function ChatWorkspace({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 relative">
+        <div className="flex items-center gap-1.5 shrink-0 relative">
           {sessions.length > 0 && (
             <div className="relative">
               <button
@@ -871,9 +875,10 @@ export function ChatWorkspace({
                   setShowMemberModal(true);
                 }}
                 title={tr("中途拉 Bot 进群或调整群成员", "Invite or remove agents in this channel")}
-                className="h-7 px-2 rounded-lg bg-[#EBF2FF] hover:bg-[#DCE7FF] text-[#3370FF] text-[11.5px] font-medium inline-flex items-center gap-1 transition"
+                className="h-7 px-2 rounded-lg bg-[#EBF2FF] hover:bg-[#DCE7FF] text-[#3370FF] text-[11.5px] font-medium inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
               >
-                <UserPlus className="w-3.5 h-3.5" /> {tr("拉人", "Invite")}
+                <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden xl:inline">{tr("拉人", "Invite")}</span>
               </button>
             )}
             {dmAgent && (() => {
@@ -917,13 +922,16 @@ export function ChatWorkspace({
               type="button"
               onClick={() => setShowEffortPanel((v) => !v)}
               title={tr("随时调整当前频道内各 Bot 的模型与思考强度", "Tune models & reasoning effort for channel agents")}
-              className={`h-7 px-2 rounded-lg border text-[11.5px] font-medium inline-flex items-center gap-1 transition ${
+              className={`h-7 px-2 rounded-lg border text-[11.5px] font-medium inline-flex items-center gap-1 transition whitespace-nowrap shrink-0 ${
                 showEffortPanel
                   ? "bg-[#3370FF] border-[#3370FF] text-white"
                   : "bg-white border-[#DEE0E3] hover:border-[#3370FF] text-[#1F2329]"
               }`}
             >
-              <Gauge className="w-3.5 h-3.5" /> {channel.type === "dm" ? tr("切换模型", "Model") : tr("调强度", "Models")}
+              <Gauge className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden xl:inline">
+                {channel.type === "dm" ? tr("切换模型", "Model") : tr("调强度", "Models")}
+              </span>
             </button>
           </div>
 
@@ -1461,6 +1469,16 @@ export function ChatWorkspace({
               closeInTime
           );
           const ag = !isUser ? agentMap.get(m.sender_id) : undefined;
+          const mgr = !isUser && !ag ? managerMap.get(m.sender_id) : undefined;
+          const avatarEntity =
+            ag ||
+            (mgr
+              ? {
+                  name: mgr.name,
+                  avatar_color: mgr.avatar_color,
+                  avatar_url: mgr.avatar_url,
+                }
+              : undefined);
           const linkedTask = m.task_id ? taskMap.get(m.task_id) : undefined;
           const preferredReviewer =
             agents.find((a) => a.id === "qa") ||
@@ -1488,7 +1506,7 @@ export function ChatWorkspace({
                   </div>
                 ) : (
                   <AgentAvatar
-                    agent={ag}
+                    agent={avatarEntity}
                     fallbackName={m.sender_name}
                     size="md"
                     className="mt-0.5 shadow-sm"

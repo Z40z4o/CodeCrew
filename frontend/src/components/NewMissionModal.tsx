@@ -152,6 +152,7 @@ export function NewMissionModal({
   const [createError, setCreateError] = useState<string | null>(null);
   const prevManagerIdsRef = useRef<Set<string>>(new Set(managerBots.map((b) => b.id)));
   const pendingMgrCreateRef = useRef(false);
+  const memberTouchedRef = useRef(false);
 
   const applyManagerBotDefaults = (bot: ManagerBot) => {
     setMManagerBotId(bot.id);
@@ -164,6 +165,7 @@ export function NewMissionModal({
     setMTokenBudgetInput(String(bot.default_token_budget));
     if (bot.subordinate_agent_ids.length > 0) {
       setMMemberIds(bot.subordinate_agent_ids);
+      memberTouchedRef.current = true;
     }
     if (bot.default_channel_id && groupChannels.some((c) => c.id === bot.default_channel_id)) {
       setMChannelId(bot.default_channel_id);
@@ -171,20 +173,24 @@ export function NewMissionModal({
     }
   };
 
-  const applyTemplate = (tpl: MissionTemplate) => {
+  const applyTemplate = (tpl: MissionTemplate, forceApplyPolicy = false) => {
     const srcBrief = isEn ? tpl.briefEn : tpl.briefZh;
     setActiveTemplateId(tpl.id);
     setMTitle(isEn ? tpl.titleEn : tpl.titleZh);
     setBrief({ ...srcBrief });
     setFreeformGoal(compileGuidedGoal(srcBrief, isEn));
-    setMAutonomy(tpl.recommended.autonomy_level);
-    setMEffortPolicy(tpl.recommended.effort_policy);
-    setMEffortCeiling(tpl.recommended.effort_ceiling);
-    setMManualEffort(tpl.recommended.manual_effort);
-    setMMaxRejectInput(String(tpl.recommended.max_reject_per_task));
-    setMAutoHandoff(tpl.recommended.auto_handoff);
-    setMTokenBudgetInput(String(tpl.recommended.token_budget));
-    if (tpl.recommended.prefer_new_channel) {
+    // Preserve dedicated Manager Bot guardrails unless explicitly requested or no Manager Bot is bound
+    const hasDedicatedMgr = Boolean(mManagerBotId && managerBots.some((b) => b.id === mManagerBotId));
+    if (forceApplyPolicy || !hasDedicatedMgr) {
+      setMAutonomy(tpl.recommended.autonomy_level);
+      setMEffortPolicy(tpl.recommended.effort_policy);
+      setMEffortCeiling(tpl.recommended.effort_ceiling);
+      setMManualEffort(tpl.recommended.manual_effort);
+      setMMaxRejectInput(String(tpl.recommended.max_reject_per_task));
+      setMAutoHandoff(tpl.recommended.auto_handoff);
+      setMTokenBudgetInput(String(tpl.recommended.token_budget));
+    }
+    if (tpl.recommended.prefer_new_channel && !initialChannelId) {
       setMCreateNewChannel(true);
     }
     setCreateError(null);
@@ -193,7 +199,8 @@ export function NewMissionModal({
   useEffect(() => {
     if (!initialTemplateId) return;
     const found = MISSION_TEMPLATES.find((t) => t.id === initialTemplateId);
-    if (found) applyTemplate(found);
+    // When launched directly from Template Hub without an explicit Manager Bot click, apply template policy
+    if (found) applyTemplate(found, !initialManagerBotId);
     // Only apply once when modal mounts with an explicit template
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialTemplateId]);
@@ -222,7 +229,7 @@ export function NewMissionModal({
     if ((!mChiefId || !agents.some((a) => a.id === mChiefId)) && defaultChiefId) {
       setMChiefId(defaultChiefId);
     }
-    if (agents.length > 0 && mMemberIds.length === 0) {
+    if (agents.length > 0 && mMemberIds.length === 0 && !memberTouchedRef.current) {
       setMMemberIds(agents.map((a) => a.id));
     }
     if (mChannelId && !groupChannels.some((c) => c.id === mChannelId)) {
@@ -253,6 +260,34 @@ export function NewMissionModal({
     [managerBots, mManagerBotId]
   );
 
+  const boundSubordinates = useMemo(() => {
+    if (!selectedManagerBot || selectedManagerBot.subordinate_agent_ids.length === 0) return [];
+    const subSet = new Set(selectedManagerBot.subordinate_agent_ids);
+    return agents.filter((a) => subSet.has(a.id));
+  }, [agents, selectedManagerBot]);
+
+  const matchesManagerDefaults = useMemo(() => {
+    if (!selectedManagerBot) return false;
+    return (
+      mAutonomy === selectedManagerBot.default_autonomy_level &&
+      mEffortPolicy === selectedManagerBot.default_effort_policy &&
+      mEffortCeiling === selectedManagerBot.default_effort_ceiling &&
+      mManualEffort === selectedManagerBot.default_manual_effort &&
+      mMaxRejectInput === String(selectedManagerBot.default_max_reject_per_task) &&
+      mAutoHandoff === selectedManagerBot.default_auto_handoff &&
+      mTokenBudgetInput === String(selectedManagerBot.default_token_budget)
+    );
+  }, [
+    mAutonomy,
+    mAutoHandoff,
+    mEffortCeiling,
+    mEffortPolicy,
+    mManualEffort,
+    mMaxRejectInput,
+    mTokenBudgetInput,
+    selectedManagerBot,
+  ]);
+
   // Live pre-flight readiness checks so first-time users never hit avoidable 400s or blind spots
   const selectedChannel = useMemo(
     () => (!mCreateNewChannel ? groupChannels.find((c) => c.id === mChannelId) || null : null),
@@ -260,18 +295,14 @@ export function NewMissionModal({
   );
 
   const effectiveTeamAgents = useMemo(() => {
-    if (selectedManagerBot && selectedManagerBot.subordinate_agent_ids.length > 0) {
-      const subSet = new Set(selectedManagerBot.subordinate_agent_ids);
-      const bound = agents.filter((a) => subSet.has(a.id));
-      if (bound.length > 0) return bound;
-    }
+    if (boundSubordinates.length > 0) return boundSubordinates;
     const ids = mCreateNewChannel
       ? mMemberIds
       : selectedChannel?.member_agent_ids || [];
     if (ids.length === 0) return agents;
     const idSet = new Set(ids);
     return agents.filter((a) => idSet.has(a.id));
-  }, [agents, mCreateNewChannel, mMemberIds, selectedChannel, selectedManagerBot]);
+  }, [agents, boundSubordinates, mCreateNewChannel, mMemberIds, selectedChannel]);
 
   const codingAgentsCount = useMemo(
     () => effectiveTeamAgents.filter((a) => a.can_execute_code).length,
@@ -311,7 +342,10 @@ export function NewMissionModal({
         channel_id: mCreateNewChannel ? null : mChannelId || null,
         create_new_channel: mCreateNewChannel || !mChannelId,
         new_channel_name: mNewChannelName.trim() || mTitle.trim(),
-        member_agent_ids: mMemberIds,
+        member_agent_ids:
+          boundSubordinates.length > 0
+            ? boundSubordinates.map((a) => a.id)
+            : mMemberIds,
         autonomy_level: mAutonomy,
         effort_policy: mEffortPolicy,
         effort_ceiling: mEffortCeiling,
@@ -736,30 +770,22 @@ export function NewMissionModal({
             </div>
 
             {mCreateNewChannel && (
-              <div className="space-y-1 pt-0.5">
-                <span className="text-[11px] text-[#646A73]">
-                  {tr(
-                    "选择拉入干活的团队成员（带「可写代码」标记才能落地改文件）：",
-                    "Pick team members (agents with 'Code' badge can edit files):"
-                  )}
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {agents.map((a) => {
-                    const picked = mMemberIds.includes(a.id);
-                    return (
-                      <button
+              boundSubordinates.length > 0 && selectedManagerBot ? (
+                <div
+                  data-testid="locked-subordinates-notice"
+                  className="space-y-1.5 pt-0.5 p-2.5 rounded-lg bg-white border border-[#E5E6EB]"
+                >
+                  <span className="text-[11px] text-[#646A73] block">
+                    {tr(
+                      `已锁定「${selectedManagerBot.name}」绑定的 ${boundSubordinates.length} 位固定下属入群执行（如需增减请到管理 Bot 面板调整）：`,
+                      `Locked to "${selectedManagerBot.name}"'s ${boundSubordinates.length} bound direct reports (edit team in Manager Bot panel):`
+                    )}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {boundSubordinates.map((a) => (
+                      <span
                         key={a.id}
-                        type="button"
-                        onClick={() =>
-                          setMMemberIds((prev) =>
-                            picked ? prev.filter((x) => x !== a.id) : [...prev, a.id]
-                          )
-                        }
-                        className={`px-2 py-0.5 rounded-full text-[11px] border inline-flex items-center gap-1 ${
-                          picked
-                            ? "bg-[#EBF2FF] border-[#3370FF] text-[#3370FF] font-medium"
-                            : "bg-white border-[#DEE0E3] text-[#646A73]"
-                        }`}
+                        className="px-2 py-0.5 rounded-full text-[11px] border bg-[#EBF2FF] border-[#3370FF]/40 text-[#3370FF] font-medium inline-flex items-center gap-1"
                       >
                         <span>{a.name}</span>
                         {a.can_execute_code && (
@@ -767,23 +793,82 @@ export function NewMissionModal({
                             {tr("可写代码", "Code")}
                           </span>
                         )}
-                      </button>
-                    );
-                  })}
+                      </span>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="space-y-1 pt-0.5">
+                  <span className="text-[11px] text-[#646A73]">
+                    {tr(
+                      "选择拉入干活的团队成员（带「可写代码」标记才能落地改文件）：",
+                      "Pick team members (agents with 'Code' badge can edit files):"
+                    )}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {agents.map((a) => {
+                      const picked = mMemberIds.includes(a.id);
+                      return (
+                        <button
+                          key={a.id}
+                          type="button"
+                          onClick={() => {
+                            memberTouchedRef.current = true;
+                            setMMemberIds((prev) =>
+                              picked ? prev.filter((x) => x !== a.id) : [...prev, a.id]
+                            );
+                          }}
+                          className={`px-2 py-0.5 rounded-full text-[11px] border inline-flex items-center gap-1 ${
+                            picked
+                              ? "bg-[#EBF2FF] border-[#3370FF] text-[#3370FF] font-medium"
+                              : "bg-white border-[#DEE0E3] text-[#646A73]"
+                          }`}
+                        >
+                          <span>{a.name}</span>
+                          {a.can_execute_code && (
+                            <span className="px-1 rounded bg-[#059669]/12 text-[#047857] text-[9.5px]">
+                              {tr("可写代码", "Code")}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )
             )}
 
             {/* Smart Pre-flight Readiness Indicators */}
             <div className="space-y-1.5 pt-1 border-t border-[#E5E6EB]/80 text-[11.5px]">
               {selectedManagerBot && (
-                <div className="px-2.5 py-1.5 rounded-lg bg-[#EBF2FF]/70 border border-[#3370FF]/20 text-[#1D4ED8] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div
+                  data-testid="manager-strategy-banner"
+                  className={`px-2.5 py-1.5 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-[11px] ${
+                    matchesManagerDefaults
+                      ? "bg-[#EBF2FF]/70 border-[#3370FF]/20 text-[#1D4ED8]"
+                      : "bg-[#FFF7E6] border-[#F59E0B]/35 text-[#B45309]"
+                  }`}
+                >
                   <span>
-                    {tr(
-                      `✨ 已自动套用「${selectedManagerBot.name}」的默认策略（${selectedManagerBot.default_autonomy_level} · 上限 ${selectedManagerBot.default_effort_ceiling} · ${selectedManagerBot.subordinate_agent_ids.length ? `绑定 ${selectedManagerBot.subordinate_agent_ids.length} 位下属` : "调度全员"}）`,
-                      `✨ Inherited defaults from "${selectedManagerBot.name}" (${selectedManagerBot.default_autonomy_level} · cap ${selectedManagerBot.default_effort_ceiling} · ${selectedManagerBot.subordinate_agent_ids.length ? `${selectedManagerBot.subordinate_agent_ids.length} bound direct reports` : "all members"})`
-                    )}
+                    {matchesManagerDefaults
+                      ? tr(
+                          `✨ 当前沿用「${selectedManagerBot.name}」默认策略（${mAutonomy} · ${mEffortPolicy === "manual" ? `锁定 ${mManualEffort}` : `上限 ${mEffortCeiling}`} · 轮次 ${selectedManagerBot.default_max_cycles} · ${boundSubordinates.length ? `固定 ${boundSubordinates.length} 位下属` : "调度全员"}）`,
+                          `✨ Using "${selectedManagerBot.name}" defaults (${mAutonomy} · ${mEffortPolicy === "manual" ? `fixed ${mManualEffort}` : `cap ${mEffortCeiling}`} · ${selectedManagerBot.default_max_cycles} cycles · ${boundSubordinates.length ? `${boundSubordinates.length} bound reports` : "all members"})`
+                        )
+                      : tr(
+                          `⚙️ 当前策略已按本次任务自定义（${mAutonomy} · ${mEffortPolicy === "manual" ? `锁定 ${mManualEffort}` : `上限 ${mEffortCeiling}`}），已覆盖「${selectedManagerBot.name}」默认值`,
+                          `⚙️ Custom override active (${mAutonomy} · ${mEffortPolicy === "manual" ? `fixed ${mManualEffort}` : `cap ${mEffortCeiling}`}), overriding "${selectedManagerBot.name}" defaults`
+                        )}
                   </span>
+                  {!matchesManagerDefaults && (
+                    <button
+                      type="button"
+                      onClick={() => applyManagerBotDefaults(selectedManagerBot)}
+                      className="px-2 py-0.5 rounded bg-white border border-[#F59E0B]/50 hover:border-[#3370FF] text-[#1F2329] hover:text-[#3370FF] font-medium shrink-0"
+                    >
+                      {tr("恢复管理 Bot 默认", "Restore Manager Defaults")}
+                    </button>
+                  )}
                 </div>
               )}
               {missingWorkspace && (

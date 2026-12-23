@@ -16,6 +16,7 @@ import type {
   EngineType,
   IntegrationItem,
   IntegrationProvider,
+  ManagerBot,
   McpInfo,
   McpRegisterResult,
   OrchestratorConfig,
@@ -25,6 +26,7 @@ import type {
 
 interface SettingsUsageViewProps {
   agents: Agent[];
+  managerBots?: ManagerBot[];
   channels: Channel[];
   integrations: IntegrationItem[];
   usage: UsageSummary | null;
@@ -37,6 +39,7 @@ interface SettingsUsageViewProps {
 
 export function SettingsUsageView({
   agents,
+  managerBots = [],
   channels,
   integrations,
   usage,
@@ -81,6 +84,7 @@ export function SettingsUsageView({
 
   const groupChannels = channels.filter((c) => c.type === "group");
   const agentMap = new Map(agents.map((a) => [a.id, a]));
+  const managerMap = new Map(managerBots.map((b) => [b.id, b]));
   const channelMap = new Map(channels.map((c) => [c.id, c]));
 
   const saveAgent = async () => {
@@ -954,19 +958,24 @@ export function SettingsUsageView({
               <div className="font-medium text-[#1F2329]">
                 {tr("按员工消耗（净消耗 / 缓存命中）", "Usage by Agent (Net / Cache Saved)")}
               </div>
-              {(usage?.by_agent || []).map((row) => (
-                <div key={row.agent_id} className="flex justify-between text-[#646A73]">
-                  <span>{agentMap.get(row.agent_id)?.name || row.agent_id}</span>
-                  <span className="font-mono text-[#1F2329]">
-                    {row.calls} {tr("次", "calls")} · {tr("净", "net")} {(row.net_total_tokens ?? row.est_total_tokens).toLocaleString()} tok
-                    {(row.cache_read_tokens ?? 0) > 0 && (
-                      <span className="text-[#059669] ml-1.5">
-                        ({tr("省", "saved")} {(row.cache_read_tokens ?? 0).toLocaleString()})
-                      </span>
-                    )}
-                  </span>
-                </div>
-              ))}
+              {(usage?.by_agent || []).map((row) => {
+                const ag = agentMap.get(row.agent_id);
+                const mgr = managerMap.get(row.agent_id);
+                const label = ag?.name || (mgr ? `${mgr.name} (${tr("管理 Bot", "Manager")})` : row.agent_id);
+                return (
+                  <div key={row.agent_id} className="flex justify-between text-[#646A73]">
+                    <span>{label}</span>
+                    <span className="font-mono text-[#1F2329]">
+                      {row.calls} {tr("次", "calls")} · {tr("净", "net")} {(row.net_total_tokens ?? row.est_total_tokens).toLocaleString()} tok
+                      {(row.cache_read_tokens ?? 0) > 0 && (
+                        <span className="text-[#059669] ml-1.5">
+                          ({tr("省", "saved")} {(row.cache_read_tokens ?? 0).toLocaleString()})
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </section>

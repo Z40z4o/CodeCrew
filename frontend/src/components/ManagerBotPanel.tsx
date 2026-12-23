@@ -638,6 +638,10 @@ export function ManagerBotWorkspace({
                   max={6}
                   value={maxRejectInput}
                   onChange={(e) => setMaxRejectInput(e.target.value)}
+                  onBlur={() => {
+                    const n = Number.parseInt(maxRejectInput, 10);
+                    setMaxRejectInput(String(Number.isNaN(n) ? 2 : Math.max(0, Math.min(6, n))));
+                  }}
                   className="w-full h-8 px-2 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] font-mono text-[12px]"
                 />
               </label>
@@ -649,6 +653,10 @@ export function ManagerBotWorkspace({
                   max={50}
                   value={maxCyclesInput}
                   onChange={(e) => setMaxCyclesInput(e.target.value)}
+                  onBlur={() => {
+                    const n = Number.parseInt(maxCyclesInput, 10);
+                    setMaxCyclesInput(String(Number.isNaN(n) ? 12 : Math.max(1, Math.min(50, n))));
+                  }}
                   className="w-full h-8 px-2 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] font-mono text-[12px]"
                 />
               </label>
@@ -666,6 +674,12 @@ export function ManagerBotWorkspace({
                   step={1}
                   value={tokenBudgetInput}
                   onChange={(e) => setTokenBudgetInput(e.target.value)}
+                  onBlur={() => {
+                    const n = Number.parseInt(tokenBudgetInput, 10);
+                    setTokenBudgetInput(
+                      String(Number.isNaN(n) ? 150000 : Math.max(5000, Math.min(20000000, n)))
+                    );
+                  }}
                   className="w-full h-8 px-2.5 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] font-mono text-[12px]"
                 />
               </label>
@@ -771,8 +785,11 @@ export function NewManagerBotModal({
   const [reportStyle, setReportStyle] = useState<ReportStyleType>("concise");
   const [personaPrompt, setPersonaPrompt] = useState("");
   const [autonomy, setAutonomy] = useState<AutonomyLevelType>("balanced");
+  const [effortPolicy, setEffortPolicy] = useState<EffortPolicyType>("auto");
   const [effortCeiling, setEffortCeiling] = useState<EffortType>("medium");
+  const [manualEffort, setManualEffort] = useState<EffortType>("medium");
   const [maxRejectInput, setMaxRejectInput] = useState("2");
+  const [maxCyclesInput, setMaxCyclesInput] = useState("12");
   const [autoHandoff, setAutoHandoff] = useState(true);
   const [tokenBudgetInput, setTokenBudgetInput] = useState("150000");
   const [subIds, setSubIds] = useState<string[]>(() =>
@@ -793,8 +810,11 @@ export function NewManagerBotModal({
     setPersonaPrompt(isEn ? p.personaEn : p.personaZh);
     setReportStyle(p.report_style);
     setAutonomy(p.default_autonomy_level);
+    setEffortPolicy("auto");
     setEffortCeiling(p.default_effort_ceiling);
+    setManualEffort("medium");
     setMaxRejectInput(String(p.default_max_reject_per_task));
+    setMaxCyclesInput("12");
     setAutoHandoff(p.default_auto_handoff);
     setTokenBudgetInput(String(p.default_token_budget));
   };
@@ -824,6 +844,9 @@ export function NewManagerBotModal({
     const safeMaxReject = Number.isNaN(Number.parseInt(maxRejectInput, 10))
       ? 2
       : Math.max(0, Math.min(6, Number.parseInt(maxRejectInput, 10)));
+    const safeMaxCycles = Number.isNaN(Number.parseInt(maxCyclesInput, 10))
+      ? 12
+      : Math.max(1, Math.min(50, Number.parseInt(maxCyclesInput, 10)));
     const safeBudget = Number.isNaN(Number.parseInt(tokenBudgetInput, 10))
       ? 150000
       : Math.max(5000, Math.min(20000000, Number.parseInt(tokenBudgetInput, 10)));
@@ -842,13 +865,13 @@ export function NewManagerBotModal({
         persona_prompt: personaPrompt.trim(),
         report_style: reportStyle,
         default_autonomy_level: autonomy,
-        default_effort_policy: "auto",
+        default_effort_policy: effortPolicy,
         default_effort_ceiling: effortCeiling,
-        default_manual_effort: "medium",
+        default_manual_effort: manualEffort,
         default_max_reject_per_task: safeMaxReject,
         default_auto_handoff: autoHandoff,
         default_token_budget: safeBudget,
-        default_max_cycles: 12,
+        default_max_cycles: safeMaxCycles,
         subordinate_agent_ids: subIds,
         default_channel_id: defaultChannelId,
       });
@@ -1045,55 +1068,125 @@ export function NewManagerBotModal({
         </div>
 
         {/* Default Policy Row */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-          <label className="space-y-1">
-            <span className="text-[11px] text-[#646A73]">{tr("默认自主度", "Default Autonomy")}</span>
-            <select
-              value={autonomy}
-              onChange={(e) => setAutonomy(e.target.value as AutonomyLevelType)}
-              className="w-full h-8 px-2 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] text-[12px]"
-            >
-              <option value="strict">{tr("步步汇报", "Strict")}</option>
-              <option value="balanced">{tr("里程碑拍板", "Balanced")}</option>
-              <option value="autonomous">{tr("全自动冲刺", "Autonomous")}</option>
-            </select>
-          </label>
-          <label className="space-y-1">
-            <span className="text-[11px] text-[#646A73]">{tr("强度上限", "Effort Cap")}</span>
-            <select
-              value={effortCeiling}
-              onChange={(e) => setEffortCeiling(e.target.value as EffortType)}
-              className="w-full h-8 px-2 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] text-[12px]"
-            >
-              {EFFORT_OPTIONS.map((lv) => (
-                <option key={lv} value={lv}>
-                  {lv}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="space-y-1">
-            <span className="text-[11px] text-[#646A73]">{tr("打回上限", "Max Rejects")}</span>
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+            <label className="space-y-1">
+              <span className="text-[11px] text-[#646A73]">{tr("默认自主度", "Default Autonomy")}</span>
+              <select
+                value={autonomy}
+                onChange={(e) => setAutonomy(e.target.value as AutonomyLevelType)}
+                className="w-full h-8 px-2 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] text-[12px]"
+              >
+                <option value="strict">{tr("步步汇报", "Strict")}</option>
+                <option value="balanced">{tr("里程碑拍板", "Balanced")}</option>
+                <option value="autonomous">{tr("全自动冲刺", "Autonomous")}</option>
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span className="text-[11px] text-[#646A73]">{tr("强度模式", "Effort Policy")}</span>
+              <select
+                value={effortPolicy}
+                onChange={(e) => setEffortPolicy(e.target.value as EffortPolicyType)}
+                className="w-full h-8 px-2 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] text-[12px]"
+              >
+                <option value="auto">{tr("智能动态", "Smart Auto")}</option>
+                <option value="manual">{tr("手动锁定", "Manual Fixed")}</option>
+              </select>
+            </label>
+            {effortPolicy === "auto" ? (
+              <label className="space-y-1">
+                <span className="text-[11px] text-[#646A73]">{tr("强度上限", "Effort Cap")}</span>
+                <select
+                  value={effortCeiling}
+                  onChange={(e) => setEffortCeiling(e.target.value as EffortType)}
+                  className="w-full h-8 px-2 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] text-[12px]"
+                >
+                  {EFFORT_OPTIONS.map((lv) => (
+                    <option key={lv} value={lv}>
+                      {lv}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label className="space-y-1">
+                <span className="text-[11px] text-[#646A73]">{tr("固定强度", "Fixed Effort")}</span>
+                <select
+                  value={manualEffort}
+                  onChange={(e) => setManualEffort(e.target.value as EffortType)}
+                  className="w-full h-8 px-2 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] text-[12px]"
+                >
+                  {EFFORT_OPTIONS.map((lv) => (
+                    <option key={lv} value={lv}>
+                      {lv}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <label className="space-y-1">
+              <span className="text-[11px] text-[#646A73]">{tr("打回上限", "Max Rejects")}</span>
+              <input
+                type="number"
+                min={0}
+                max={6}
+                value={maxRejectInput}
+                onChange={(e) => setMaxRejectInput(e.target.value)}
+                onBlur={() => {
+                  const n = Number.parseInt(maxRejectInput, 10);
+                  setMaxRejectInput(String(Number.isNaN(n) ? 2 : Math.max(0, Math.min(6, n))));
+                }}
+                className="w-full h-8 px-2 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] font-mono text-[12px]"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[11px] text-[#646A73]">{tr("轮次上限", "Max Cycles")}</span>
+              <input
+                type="number"
+                min={1}
+                max={50}
+                value={maxCyclesInput}
+                onChange={(e) => setMaxCyclesInput(e.target.value)}
+                onBlur={() => {
+                  const n = Number.parseInt(maxCyclesInput, 10);
+                  setMaxCyclesInput(String(Number.isNaN(n) ? 12 : Math.max(1, Math.min(50, n))));
+                }}
+                className="w-full h-8 px-2 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] font-mono text-[12px]"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[11px] text-[#646A73]">{tr("默认预算", "Token Budget")}</span>
+              <input
+                type="number"
+                min={5000}
+                max={20000000}
+                step={1}
+                value={tokenBudgetInput}
+                onChange={(e) => setTokenBudgetInput(e.target.value)}
+                onBlur={() => {
+                  const n = Number.parseInt(tokenBudgetInput, 10);
+                  setTokenBudgetInput(
+                    String(Number.isNaN(n) ? 150000 : Math.max(5000, Math.min(20000000, n)))
+                  );
+                }}
+                className="w-full h-8 px-2 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] font-mono text-[12px]"
+              />
+            </label>
+          </div>
+          <label className="flex items-center gap-2 text-[12px] text-[#1F2329] pt-0.5">
             <input
-              type="number"
-              min={0}
-              max={6}
-              value={maxRejectInput}
-              onChange={(e) => setMaxRejectInput(e.target.value)}
-              className="w-full h-8 px-2 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] font-mono text-[12px]"
+              type="checkbox"
+              data-testid="new-mgr-autohandoff-checkbox"
+              checked={autoHandoff}
+              onChange={(e) => setAutoHandoff(e.target.checked)}
+              className="rounded accent-[#3370FF]"
             />
-          </label>
-          <label className="space-y-1">
-            <span className="text-[11px] text-[#646A73]">{tr("默认预算", "Token Budget")}</span>
-            <input
-              type="number"
-              min={5000}
-              max={20000000}
-              step={1}
-              value={tokenBudgetInput}
-              onChange={(e) => setTokenBudgetInput(e.target.value)}
-              className="w-full h-8 px-2 rounded-lg bg-[#F5F6F7] border border-[#DEE0E3] font-mono text-[12px]"
-            />
+            {tr(
+              "单任务连续打回超上限时，自动换另一位可写代码的下属接力重试一次再熔断",
+              "Auto-handoff to another coding subordinate once when a task exceeds max rejections"
+            )}
           </label>
         </div>
 

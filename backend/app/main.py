@@ -29,7 +29,10 @@ class ConnectionManager:
         self.channels[channel_id].discard(ws)
 
     async def broadcast(self, channel_id: str, payload: dict[str, Any]) -> None:
-        targets = list(self.channels.get(channel_id, set())) + list(self.channels.get("__all__", set()))
+        target_set = set(self.channels.get(channel_id, set()))
+        if channel_id != "__all__":
+            target_set.update(self.channels.get("__all__", set()))
+        targets = list(target_set)
         dead: list[tuple[str, WebSocket]] = []
         for ws in targets:
             try:

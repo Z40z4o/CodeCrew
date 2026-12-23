@@ -197,21 +197,45 @@ async def update_channel(channel_id: str, body: ChannelUpdate):
 @router.delete("/{channel_id}")
 async def delete_channel(channel_id: str):
     from ..services.chief_of_staff_service import chief_of_staff
+    from .manager_bots import _enrich_manager_bot_row
 
     chief_of_staff.stop_missions_for_channel(channel_id)
     orchestrator.stop_channel(channel_id)
+    deleted_mission_ids: list[str] = []
+    updated_mgr_bots: list[dict] = []
     with db_session() as conn:
         row = conn.execute("SELECT id, type FROM channels WHERE id = ?", (channel_id,)).fetchone()
         if not row:
             raise HTTPException(404, "Channel not found")
         if row["type"] == "dm":
             raise HTTPException(400, "私聊频道不能直接删除，请删除对应角色")
+        deleted_mission_ids = [
+            r["id"]
+            for r in conn.execute("SELECT id FROM missions WHERE channel_id = ?", (channel_id,)).fetchall()
+        ]
+        affected_mgr_ids = {
+            r["id"]
+            for r in conn.execute(
+                "SELECT id FROM manager_bots WHERE default_channel_id = ?", (channel_id,)
+            ).fetchall()
+        }
+        affected_mgr_ids.update(
+            r["manager_bot_id"]
+            for r in conn.execute(
+                "SELECT DISTINCT manager_bot_id FROM missions WHERE channel_id = ? AND manager_bot_id != ''",
+                (channel_id,),
+            ).fetchall()
+        )
         conn.execute("DELETE FROM channel_agent_sessions WHERE channel_id = ?", (channel_id,))
         conn.execute(
-            "UPDATE manager_bots SET default_channel_id = '' WHERE default_channel_id = ?",
-            (channel_id,),
+            "UPDATE manager_bots SET default_channel_id = '', updated_at = ? WHERE default_channel_id = ?",
+            (utc_now(), channel_id),
         )
         conn.execute("DELETE FROM channels WHERE id = ?", (channel_id,))
+        for mid in affected_mgr_ids:
+            mrow = conn.execute("SELECT * FROM manager_bots WHERE id = ?", (mid,)).fetchone()
+            if mrow:
+                updated_mgr_bots.append(_enrich_manager_bot_row(conn, mrow))
     orchestrator._active_dag_channels.pop(channel_id, None)
     orchestrator._stop_events.pop(channel_id, None)
     orchestrator._running_tasks.pop(channel_id, None)
@@ -219,6 +243,10 @@ async def delete_channel(channel_id: str):
     from .system_tools import stop_preview_for_channel
 
     stop_preview_for_channel(channel_id)
+    for mid in deleted_mission_ids:
+        await chief_of_staff.emit_mission_deleted(channel_id, mid)
+    for mgr_out in updated_mgr_bots:
+        await orchestrator.emit("__all__", "manager_bot_updated", {"manager_bot": mgr_out})
     return {"deleted": channel_id}
 
 

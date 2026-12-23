@@ -86,6 +86,9 @@ def get_manager_bot(bot_id: str):
 
 @router.post("", response_model=ManagerBotOut)
 async def create_manager_bot(body: ManagerBotCreate):
+    cleaned_name = body.name.strip()
+    if not cleaned_name:
+        raise HTTPException(400, "管理 Bot 名称不能为空")
     bot_id = f"mgr-{uuid.uuid4().hex[:8]}"
     now = utc_now()
     with db_session() as conn:
@@ -104,7 +107,7 @@ async def create_manager_bot(body: ManagerBotCreate):
             """,
             (
                 bot_id,
-                body.name.strip(),
+                cleaned_name,
                 body.title.strip() or "总经理助理 · 总控",
                 body.avatar_color.strip() or "#3370FF",
                 body.avatar_url.strip(),
@@ -152,7 +155,10 @@ async def update_manager_bot(bot_id: str, body: ManagerBotUpdate):
         if "default_auto_handoff" in updates:
             updates["default_auto_handoff"] = int(bool(updates["default_auto_handoff"]))
         if "name" in updates:
-            updates["name"] = updates["name"].strip()
+            cleaned_name = updates["name"].strip()
+            if not cleaned_name:
+                raise HTTPException(400, "管理 Bot 名称不能为空")
+            updates["name"] = cleaned_name
         if "title" in updates:
             updates["title"] = updates["title"].strip()
         if "persona_prompt" in updates:

@@ -354,8 +354,14 @@ export default function App() {
     );
     if (!ok) return;
     await api.deleteChannel(id);
-    const nextList = await api.listChannels();
+    const [nextList, nextMsns, nextMgrs] = await Promise.all([
+      api.listChannels(),
+      api.listMissions().catch(() => [] as MissionSummary[]),
+      api.listManagerBots().catch(() => [] as ManagerBot[]),
+    ]);
     setChannels(nextList);
+    setMissions(nextMsns);
+    setManagerBots(nextMgrs);
     if (activeChannelId === id) {
       setActiveChannelId(nextList[0]?.id || "");
     }
@@ -371,14 +377,18 @@ export default function App() {
     );
     if (!ok) return false;
     await api.deleteAgent(agentId);
-    const [nextChs, nextAgs, nextMems] = await Promise.all([
+    const [nextChs, nextAgs, nextMems, nextMsns, nextMgrs] = await Promise.all([
       api.listChannels(),
       api.listAgents(),
       api.listMemories(),
+      api.listMissions().catch(() => [] as MissionSummary[]),
+      api.listManagerBots().catch(() => [] as ManagerBot[]),
     ]);
     setChannels(nextChs);
     setAgents(nextAgs);
     setMemories(nextMems);
+    setMissions(nextMsns);
+    setManagerBots(nextMgrs);
     if (activeChannelId === `dm-${agentId}`) {
       setActiveChannelId(nextChs[0]?.id || "");
     }
@@ -425,6 +435,7 @@ export default function App() {
           onLoadOlderMessages={loadOlderMessages}
           onLoadAroundMessage={loadAroundMessage}
           agents={agents}
+          managerBots={managerBots}
           tasks={tasks}
           sessions={sessions}
           agyModels={health?.agy_models || []}
@@ -534,6 +545,7 @@ export default function App() {
       {activeView === "settings" && (
         <SettingsUsageView
           agents={agents}
+          managerBots={managerBots}
           channels={channels}
           integrations={integrations}
           usage={usage}

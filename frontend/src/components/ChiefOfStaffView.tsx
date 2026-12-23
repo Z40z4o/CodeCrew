@@ -113,6 +113,8 @@ export function ChiefOfStaffView({
   const [subTab, setSubTab] = useState<"managers" | "missions">(() =>
     missions.length > 0 ? "missions" : "managers"
   );
+  const userPickedTabRef = useRef(false);
+  const autoSwitchedMissionsRef = useRef(missions.length > 0);
   const [selectedManagerId, setSelectedManagerId] = useState<string>("");
   const [showCreateManager, setShowCreateManager] = useState(false);
   const [newMgrPresetId, setNewMgrPresetId] = useState<ManagerBotPresetId | null>("delivery");
@@ -157,6 +159,14 @@ export function ChiefOfStaffView({
     setNewMgrPresetId(preset);
     setShowCreateManager(true);
   }, []);
+
+  useEffect(() => {
+    if (userPickedTabRef.current || autoSwitchedMissionsRef.current) return;
+    if (missions.length > 0) {
+      autoSwitchedMissionsRef.current = true;
+      setSubTab("missions");
+    }
+  }, [missions.length]);
 
   useEffect(() => {
     if (!selectedManagerId && managerBots.length > 0) {
@@ -386,7 +396,10 @@ export function ChiefOfStaffView({
             <button
               type="button"
               data-testid="chief-tab-managers"
-              onClick={() => setSubTab("managers")}
+              onClick={() => {
+                userPickedTabRef.current = true;
+                setSubTab("managers");
+              }}
               className={`h-7 rounded-lg font-medium inline-flex items-center justify-center gap-1.5 transition ${
                 subTab === "managers"
                   ? "bg-white text-[#3370FF] shadow-xs"
@@ -400,7 +413,10 @@ export function ChiefOfStaffView({
             <button
               type="button"
               data-testid="chief-tab-missions"
-              onClick={() => setSubTab("missions")}
+              onClick={() => {
+                userPickedTabRef.current = true;
+                setSubTab("missions");
+              }}
               className={`h-7 rounded-lg font-medium inline-flex items-center justify-center gap-1.5 transition ${
                 subTab === "missions"
                   ? "bg-white text-[#3370FF] shadow-xs"
