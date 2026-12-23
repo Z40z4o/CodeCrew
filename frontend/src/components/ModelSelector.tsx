@@ -132,7 +132,7 @@ export function ModelSelector({
             setCustomMode(false);
             if (!options.includes(value)) onChange(options[0] || "");
           }}
-          className="px-2 rounded-lg border border-[#DEE0E3] bg-white text-[11px] text-[#646A73] hover:text-[#1F2329] shrink-0"
+          className="px-2 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] shrink-0"
         >
           {tr("列表", "List")}
         </button>
@@ -215,7 +215,7 @@ export function EffortSelector({
           `当前模型 ${model} 已自带 ${embedded} 思考档位`,
           `Model ${model} has built-in "${embedded}" reasoning tier`
         )}
-        className={`flex items-center px-2.5 text-[#8F959E] bg-[#F2F3F5] border border-[#DEE0E3] cursor-not-allowed select-none truncate ${className}`}
+        className={`flex items-center px-2.5 text-[var(--ink-muted)] bg-[var(--bg-inset)] border border-[var(--border)] cursor-not-allowed select-none truncate ${className}`}
       >
         {tr(`模型自带 (${embedded})`, `Built-in (${embedded})`)}
       </div>

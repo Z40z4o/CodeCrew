@@ -3,9 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AI Company Hub · 智能协作工作台</title>
+    <title>AI Company Hub · 智能协作工作室</title>
+    <script>
+      try {
+        var t = localStorage.getItem("ach.theme");
+        if (t === "dark") document.documentElement.setAttribute("data-theme", "dark");
+      } catch (e) {}
+    </script>
   </head>
-  <body class="bg-[#FFFFFF] text-[#1F2329] antialiased selection:bg-[#3370FF]/15 selection:text-[#1F2329]">
+  <body class="antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

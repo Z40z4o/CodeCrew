@@ -1,13 +1,19 @@
-import { StrictMode } from "react";
-import { createRoot } from "react-dom/client";
-import App from "./App.tsx";
-import { I18nProvider } from "./i18n.tsx";
+import React from "react";
+import ReactDOM from "react-dom/client";
+import App from "./App";
+import { AppDataProvider } from "./context/AppDataContext";
+import { ThemeProvider } from "./context/ThemeContext";
+import { I18nProvider } from "./i18n";
 import "./index.css";
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
+ReactDOM.createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
     <I18nProvider>
-      <App />
+      <ThemeProvider>
+        <AppDataProvider>
+          <App />
+        </AppDataProvider>
+      </ThemeProvider>
     </I18nProvider>
-  </StrictMode>
+  </React.StrictMode>
 );
