@@ -1,27 +1,12 @@
-<div align="center">
-
 # CodeCrew
 
-### 面向 Claude Code / Codex / Gemini 的本地多 Agent 研发团队与大管家托管工作台
+[English](README.md) · **简体中文** · [快速开始](START-HERE.md) · [版本发布](https://github.com/Z40z4o/CodeCrew/releases)
 
-**无需重复买高价 API，直接复用你本机已登录的 `claude` / `codex` / `agy` CLI 订阅额度——在一个清爽的桌面工作室里，用专属「大管家（Manager Bot）」自动拆任务、开独立 Git Worktree 写代码、双引擎赛马、行级 Diff 批注打回、按会话同步规格改动，并内置 MCP 双向桥接。**
+**让多个编程智能体在同一个项目里分工，最后由你决定合并哪一版。**
 
-[English](./README.md) | **简体中文**
+CodeCrew 是一款本地优先的桌面编程工作台。你可以让 Claude Code 拆解需求、Codex 编写代码，再交给 Antigravity 审查。也可以把同一需求交给两位成员，各自在独立的 Git 工作树里实现，逐行比较改动后再验收。
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-0D9488.svg)](./LICENSE)
-[![Python 3.11+](https://img.shields.io/badge/Python-3.11+-3776AB.svg)](https://www.python.org/)
-[![React 18](https://img.shields.io/badge/React-18-61DAFB.svg)](https://react.dev/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
-[![MCP](https://img.shields.io/badge/MCP-7%20Tools-7C3AED.svg)](#内置-hub-mcp-服务)
-[![零 API 溢价](https://img.shields.io/badge/成本-零%20API%20溢价-E15A39.svg)](#为什么选择-codecrew)
-
-</div>
-
----
-
-> **一句话总结**：别再开 5 个黑框终端来回复制粘贴上下文了。**CodeCrew** 为普通用户和硬核开发者同时打造（支持 **简洁 / 专业** 双模式与 **瓷白精工 / 曜石深空** 双主题）：把你的大目标用大白话交给「大管家」，剩下的 DAG 拆解、隔离分支开发、质量门禁、行级代码审查与 1 分钟高管简报全部在本地自动跑完，只在关键节点请你拍板。
-
----
+支持中英文界面、简洁与专业模式、OpenAI 兼容接口及 MCP。想先试试流程，可以把参与成员的引擎设为 **Mock**，无需模型账号。
 
 ## 界面预览
 
@@ -107,52 +92,21 @@ flowchart LR
 | `hub_get_diff` | 读取独立分支 Git Diff 与门禁状态 |
 
 ### 6. 真·静默 Windows 桌面端 & 中英双语 / 双主题
-- 基于 `pywebview` + PyInstaller 封装单文件无黑框 `.exe`（全链路 `CREATE_NO_WINDOW`，零 CMD 闪屏）。
+- Windows 桌面窗口通过 WebView2 显示界面，无需打开默认浏览器。
 - 一键切换 **中文 / English**、**简洁 / 专业模式**、**瓷白浅色 / 曜石深色**，配合 **`Ctrl+K`** 全局指令面板秒切任意功能。
 
 ---
 
-## 快速开始（30 秒跑通）
+## 启动与构建
 
-> **无需先装齐 CLI 即可体验**：配置任意 **OpenAI 兼容 API Key** 或直接使用内置 **离线 `mock` 引擎** 即可启动体验；需要复用本机订阅额度时，按需安装登录 `claude` / `codex` / `agy` CLI 即可。
+拿到单文件版 `CodeCrew.exe` 后，可单独复制到桌面启动。GitHub 的 **Code → Download ZIP** 下载的是源码。当前仓库的打包脚本生成文件夹版，需保留同级 `_internal` 目录。
 
-### 1. 环境准备
-- Python `3.11+`、Node.js `18+`、Git
-- *(可选)* 复制 [`.env.example`](./.env.example) 为 `.env`，按需配置 `ACH_OPENAI_API_KEY`、自定义 CLI 路径或存储目录。
+从源码运行请先准备 Python 3.11+、Node.js、Git 和 WebView2，依次运行 `Setup-CodeCrew.cmd` 和 `Start-CodeCrew.cmd`。详见[双语指南](START-HERE.md)。
 
-### 2. 开发模式启动
-```powershell
-# 1) 启动后端（默认 http://127.0.0.1:8000）
-cd backend
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+## 数据与权限
 
-# 2) 新开终端启动前端（默认 http://127.0.0.1:5173）
-cd frontend
-npm install
-npm run dev
-```
-
-### 3. 打包单文件 Windows 桌面应用（`.exe`）
-```powershell
-powershell -ExecutionPolicy Bypass -File .\build-desktop.ps1
-```
-
-### 4. 运行自动化回归测试
-```powershell
-cd backend
-.\.venv\Scripts\python.exe -m pytest tests/test_api.py -v
-```
-
----
-
-## 隐私与安全说明
-
-- **100% 本地数据**：SQLite 数据库、聊天记录、角色记忆、附件与日志均仅保存在本地 `data/` 目录（已在 `.gitignore` 中排除）。
-- **严格沙箱边界**：本地预览与上传接口严格限制在授权工作区与数据目录内，拒绝路径越权。
-- **零硬编码敏感信息**：开源仓库不含任何个人 API Key、Token、Webhook 或私人聊天记录。
+桌面版数据默认位于 `%LOCALAPPDATA%\CodeCrewFixed\data`。接入外部模型后，相关提示词和代码可能发送给服务商。工作树隔离文件改动，智能体和测试命令仍能在本机执行。请先用测试仓库熟悉流程。
 
 ## License
 
-[MIT](./LICENSE)
+[MIT](LICENSE)

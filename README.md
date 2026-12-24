@@ -1,27 +1,12 @@
-<div align="center">
-
 # CodeCrew
 
-### Local-First Multi-Agent Coding Studio & Autopilot for Claude Code, Codex & Gemini
+**English** · [简体中文](README.zh-CN.md) · [Quick start](START-HERE.md) · [Releases](https://github.com/Z40z4o/CodeCrew/releases)
 
-**Turn your existing CLI subscriptions (`claude`, `codex`, `agy`) into an autonomous AI engineering crew — with a Chief-of-Staff Manager Bot, parallel Git Worktrees, Dual-Engine Race Mode, Line-Level Diff Review, incremental context sync, and a built-in MCP bridge.**
+**Give multiple coding agents a shared project and choose which changes to merge.**
 
-**English** | [简体中文](./README.zh-CN.md)
+CodeCrew is a local-first desktop workspace for Claude Code, Codex and Antigravity. Ask one agent to plan a feature, another to implement it and a third to review it. Or give two agents the same task in separate Git worktrees and compare their changes line by line.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-0D9488.svg)](./LICENSE)
-[![Python 3.11+](https://img.shields.io/badge/Python-3.11+-3776AB.svg)](https://www.python.org/)
-[![React 18](https://img.shields.io/badge/React-18-61DAFB.svg)](https://react.dev/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
-[![MCP](https://img.shields.io/badge/MCP-7%20Tools-7C3AED.svg)](#built-in-hub-mcp-server)
-[![Zero API Markup](https://img.shields.io/badge/Cost-Zero%20API%20Markup-E15A39.svg)](#why-codecrew)
-
-</div>
-
----
-
-> **TL;DR**: Stop juggling 5 terminal tabs for Claude Code, Codex, and Gemini. **CodeCrew** gives you a clean desktop studio (with **Simple / Pro** modes & **Porcelain Light / Obsidian Dark** themes) where a dedicated **Manager Bot** breaks down goals into a visual DAG, delegates code to specialists in isolated Git Worktrees, reviews diffs line-by-line, and delivers a 1-Minute Executive Digest — running 100% locally on the CLI plans you already pay for.
-
----
+Switch between English and Simplified Chinese, use an OpenAI-compatible API, or connect through MCP. To try the workflow without a model account, set each participating agent to **Mock**.
 
 ## Preview
 
@@ -109,52 +94,21 @@ Expose your live CodeCrew workspace at `http://127.0.0.1:<port>/mcp` with **7 st
 | `hub_get_diff` | Inspect a task's isolated Git Worktree diff and gate status |
 
 ### 6. Silent Windows Desktop App & Bilingual UI (`EN / 中文`)
-- Package into a single windowless Windows `.exe` via `pywebview` + PyInstaller (`CREATE_NO_WINDOW` across all backend subprocesses — zero flashing CMD windows).
+- The Windows app opens in its own WebView2 window without launching your default browser.
 - 1-click **English / Simplified Chinese (`EN / 中文`)**, **Simple / Pro**, and **Porcelain Light / Obsidian Dark** switching + **`Ctrl+K`** Command Palette.
 
 ---
 
-## Quick Start (30 Seconds)
+## Run and build
 
-> **Try immediately with zero CLI setup**: Works out of the box with any **OpenAI-compatible API key** or the built-in offline **`mock`** engine. Connect `claude`, `codex`, or `agy` CLIs anytime to run on your existing subscriptions.
+A standalone `CodeCrew.exe` can be copied to your desktop by itself. **Code → Download ZIP** contains source code. The current build script produces a folder distribution. Keep its `_internal` folder beside the executable.
 
-### Prerequisites
-- Python `3.11+`, Node.js `18+`, Git
-- *(Optional)* Copy [`.env.example`](./.env.example) to `.env` to configure `ACH_OPENAI_API_KEY`, custom CLI paths, or storage roots.
+For a source checkout, install Python 3.11+, Node.js, Git and WebView2. Run `Setup-CodeCrew.cmd` once and then `Start-CodeCrew.cmd`. See the [bilingual guide](START-HERE.md).
 
-### Run Locally
-```powershell
-# 1) Start the FastAPI backend (http://127.0.0.1:8000)
-cd backend
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+## Data and permissions
 
-# 2) Start the React frontend in a second terminal (http://127.0.0.1:5173)
-cd frontend
-npm install
-npm run dev
-```
-
-### Build Standalone Windows Desktop App (`.exe`)
-```powershell
-powershell -ExecutionPolicy Bypass -File .\build-desktop.ps1
-```
-
-### Run Automated Regression Suite
-```powershell
-cd backend
-.\.venv\Scripts\python.exe -m pytest tests/test_api.py -v
-```
-
----
-
-## Privacy & Security
-
-- **100% Local-First**: SQLite databases, chat history, memories, uploads, and logs remain strictly inside your local `data/` directory (excluded via `.gitignore`).
-- **Sandboxed File Boundaries**: Local file preview and upload endpoints enforce strict workspace/data allowlists.
-- **Zero Hardcoded Secrets**: All keys and webhooks live strictly in local environment variables or your local DB.
+The packaged desktop app defaults to `%LOCALAPPDATA%\CodeCrewFixed\data`. Configured providers may receive prompts and code. Worktrees separate file changes, but agents and test commands still run on your machine. Start with a disposable repository.
 
 ## License
 
-[MIT](./LICENSE)
+[MIT](LICENSE)

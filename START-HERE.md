@@ -1,6 +1,24 @@
+# CodeCrew · Quick start / 快速开始
+
+[English](README.md) · [简体中文](README.zh-CN.md)
+
+| Distribution / 版本 | How to start | 启动方法 |
+| --- | --- | --- |
+| Standalone / 单文件版 | Copy CodeCrew.exe to your desktop and open it. | 直接把 CodeCrew.exe 复制到桌面，双击打开。 |
+| Folder / 文件夹版 | Keep _internal next to CodeCrew.exe. Create a desktop shortcut. | 保留同级 _internal 文件夹，桌面上放快捷方式。 |
+| Source / 源码版 | Run Setup-CodeCrew.cmd, then Start-CodeCrew.cmd. | 首次运行 Setup-CodeCrew.cmd，之后用 Start-CodeCrew.cmd 启动。 |
+
+Windows desktop builds need [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) and .NET Framework. Install [Git for Windows](https://git-scm.com/download/win) for coding tasks. Select Mock for all participants to test without an account. Live agents use your own CLI login or API credentials.
+
+Windows 桌面版需要 WebView2 和 .NET Framework。执行代码任务需要 Git。试用时可将所有参与成员切换为 Mock，真实模型需自行登录 CLI 或配置 API。桌面版启动日志默认在 `%LOCALAPPDATA%\CodeCrewFixed\data\desktop.log`。
+
+## 从源码运行
+
+安装 Python 3.11 以上版本、Node.js 和 Git。克隆仓库后运行安装脚本，它会创建虚拟环境、安装依赖并构建前端。源码版数据默认保存在项目下的 data 文件夹。需要打包时，先在虚拟环境中安装 PyInstaller，运行 build-desktop.ps1，分发整个 dist-exe\\CodeCrew 文件夹。
+
 # CodeCrew Quick Start
 
-## Prerequisites
+## Source prerequisites
 - **Python 3.11+**
 - **Node.js 18+** (with `npm`)
 - **Git** (Git for Windows on Windows)
@@ -8,7 +26,7 @@
 
 ---
 
-## Windows (One-Click)
+## Windows from source
 1. Clone this repository:
    ```powershell
    git clone https://github.com/Z40z4o/CodeCrew.git
@@ -50,5 +68,6 @@ uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
   ```
 - **Build Windows desktop package**:
   ```powershell
-  powershell -ExecutionPolicy Bypass -File .\build-desktop.ps1
+  backend\.venv\Scripts\python.exe -m pip install pyinstaller
+  .\build-desktop.ps1
   ```
