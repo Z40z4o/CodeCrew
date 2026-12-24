@@ -1,3 +1,4 @@
+import { CheckpointSummary } from "../../ui/CheckpointSummary";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
@@ -146,8 +147,6 @@ export function HomeLaunchpad() {
   const totalCache = usage?.today_cache_read_tokens ?? 0;
   const cachePct = totalIn > 0 ? Math.min(100, Math.round((totalCache / totalIn) * 100)) : 0;
   const todayUsed = usage?.today_tokens ?? 0;
-  const dailyBudget = usage?.daily_token_budget ?? 200000;
-  const budgetPct = Math.min(100, Math.round((todayUsed / Math.max(1, dailyBudget)) * 100));
   const runningAutopilotCount = missions.filter(
     (m) => m.status === "planning" || m.status === "running"
   ).length;
@@ -475,16 +474,7 @@ export function HomeLaunchpad() {
                                 {cp.title}
                               </h3>
                             </div>
-                            {mission.tasks.filter(t=>t.id === cp.task_id && t.candidate_sha).map(t=>(
-                              <div key={t.id} className="text-xs font-mono break-all text-[var(--ink-secondary)]">
-                                {t.candidate_sha?.slice(0,12)} → {t.target_branch} · {t.updated_at.slice(0,19)} UTC
-                              </div>
-                            ))}
-                            {cp.summary && (
-                              <p className="text-[12.5px] text-[var(--ink-secondary)] whitespace-pre-wrap leading-relaxed">
-                                {cp.summary}
-                              </p>
-                            )}
+                  {cp.summary && <CheckpointSummary text={cp.summary} more={tr("查看原文和文件", "Show details")} />}
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
                             {cp.task_id && (
@@ -721,7 +711,7 @@ export function HomeLaunchpad() {
           <Card className="p-4 space-y-3.5">
             <div className="flex items-center justify-between">
               <span className="text-[13px] font-bold text-[var(--ink-primary)]">
-                {tr("今日额度与省流脉搏", "Studio Telemetry")}
+                {tr("今日用量", "Studio Telemetry")}
               </span>
               <button
                 type="button"
@@ -734,13 +724,6 @@ export function HomeLaunchpad() {
             </div>
 
             <div className="flex items-center gap-4">
-              <ProgressRing
-                value={budgetPct}
-                size={68}
-                stroke={6}
-                color={budgetPct >= 85 ? "var(--danger)" : budgetPct >= 65 ? "var(--warn)" : "var(--accent)"}
-                label={`${budgetPct}%`}
-              />
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="text-[11.5px] text-[var(--ink-muted)]">{tr("今日净消耗", "Today Net Spend")}</div>
                 <div className="text-[19px] font-bold font-mono tabular-nums text-[var(--ink-primary)] leading-tight">

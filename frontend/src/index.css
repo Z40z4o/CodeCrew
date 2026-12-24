@@ -340,3 +340,11 @@
   border-top: 1px solid var(--border);
   margin: 0.8rem 0;
 }
+
+/* Enable native selection in the desktop WebView as well as the browser. */
+[data-testid="discuss-tab"] .select-text,
+[data-testid="discuss-tab"] .select-text *,
+textarea, input {
+  -webkit-user-select: text;
+  user-select: text;
+}

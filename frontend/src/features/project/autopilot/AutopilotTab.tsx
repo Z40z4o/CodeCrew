@@ -1,3 +1,4 @@
+import { CheckpointSummary } from "../../../ui/CheckpointSummary";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -85,7 +86,7 @@ export function AutopilotTab({ channel }: { channel: Channel }) {
     if (nav.selectedMissionId && projectMissions.some((m) => m.id === nav.selectedMissionId)) {
       return nav.selectedMissionId;
     }
-    return projectMissions[0]?.id || "";
+    return projectMissions.find(m => m.pending_checkpoints > 0)?.id || projectMissions[0]?.id || "";
   }, [nav.selectedMissionId, projectMissions]);
 
   const [detail, setDetail] = useState<MissionDetail | null>(null);
@@ -125,6 +126,11 @@ export function AutopilotTab({ channel }: { channel: Channel }) {
     () => (detail?.checkpoints || []).filter((c) => c.status === "pending"),
     [detail?.checkpoints]
   );
+  const firstPendingId = pendingCps[0]?.id;
+  useEffect(() => {
+    if (firstPendingId && detail?.id === selectedId)
+      document.querySelector('[data-testid="checkpoint-cards"]')?.scrollIntoView({block:"nearest"});
+  }, [firstPendingId, selectedId, detail?.id]);
   const hasBlockingMissionCp = useMemo(
     () => pendingCps.some((c) => c.blocking && !c.task_id),
     [pendingCps]
@@ -224,9 +230,6 @@ export function AutopilotTab({ channel }: { channel: Channel }) {
   const mgr = detail?.manager_bot_id ? managerMap.get(detail.manager_bot_id) : undefined;
   const legacyAg = detail ? agentMap.get(detail.chief_agent_id) : undefined;
   const st = detail ? STATUS_BADGE[detail.status] || STATUS_BADGE.paused : STATUS_BADGE.paused;
-  const tokenPct = detail
-    ? Math.min(100, Math.round((detail.tokens_used / Math.max(1, detail.token_budget)) * 100))
-    : 0;
 
   return (
     <div data-testid="autopilot-tab" className="flex-1 overflow-y-auto p-5 sm:p-6">
@@ -446,7 +449,7 @@ export function AutopilotTab({ channel }: { channel: Channel }) {
                   </div>
                 )}
 
-                {/* Governance & Budget Strip */}
+                {/* Governance */}
                 <div className="pt-3 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-3 text-[12px]">
                   <div className="flex flex-wrap items-center gap-2">
                     <select
@@ -495,22 +498,6 @@ export function AutopilotTab({ channel }: { channel: Channel }) {
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2 text-[11.5px]">
-                    <span className="text-[var(--ink-muted)]">{tr("预算", "Budget")}</span>
-                    <div className="w-24 h-2 rounded-full bg-[var(--bg-inset)] overflow-hidden">
-                      <div
-                        className="h-full transition-all"
-                        style={{
-                          width: `${tokenPct}%`,
-                          backgroundColor:
-                            tokenPct >= 90 ? "var(--danger)" : tokenPct >= 70 ? "var(--warn)" : "var(--success)",
-                        }}
-                      />
-                    </div>
-                    <span className="font-mono tabular-nums text-[var(--ink-primary)]">
-                      {detail.tokens_used.toLocaleString()} / {detail.token_budget.toLocaleString()}
-                    </span>
-                  </div>
                 </div>
 
                 {/* Mid-flight Pivot Input */}
@@ -564,11 +551,7 @@ export function AutopilotTab({ channel }: { channel: Channel }) {
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="space-y-1">
                             <h3 className="text-[14px] font-semibold text-[var(--ink-primary)]">{cp.title}</h3>
-                            {cp.summary && (
-                              <p className="text-[12.5px] text-[var(--ink-secondary)] whitespace-pre-wrap">
-                                {cp.summary}
-                              </p>
-                            )}
+                  {cp.summary && <CheckpointSummary text={cp.summary} more={tr("查看原文和文件", "Show details")} />}
                           </div>
                           {cp.task_id && (
                             <Button
@@ -577,7 +560,7 @@ export function AutopilotTab({ channel }: { channel: Channel }) {
                               onClick={() => openProject(channel.id, "flow", { taskId: cp.task_id })}
                             >
                               <GitBranch className="w-3.5 h-3.5" />
-                              {tr("查看代码对比", "Inspect Diff")}
+                              {tr("查看改动", "Inspect Diff")}
                             </Button>
                           )}
                         </div>

@@ -2691,7 +2691,7 @@ def test_phase2_chief_auto_handoff_pivot_strict_and_breakers(client: TestClient,
                                     "assigned_to": "coder",
                                     "depends_on_keys": [],
                                     "effort": "low",
-                                    "requires_boss_review": False,
+                                    "requires_boss_review": True,
                                 }
                             ],
                         },
@@ -2787,23 +2787,17 @@ def test_phase2_chief_auto_handoff_pivot_strict_and_breakers(client: TestClient,
     assert any("CSV 导出" in t["title"] for t in m_piv["tasks"])
     assert any(ev["event_type"] == "pivot_applied" for ev in m_piv["events"])
 
-    # 3. Token budget circuit breaker triggers cleanly & increase_budget unblocks
+    # Old token settings must never stop autonomous work.
     with db_session() as conn:
         conn.execute(
-            "UPDATE missions SET token_budget = 5000, tokens_used = 8000, status = 'paused' WHERE id = ?",
+            "UPDATE missions SET token_budget = 5000, tokens_used = 8000, max_cycles = 30, status = 'paused' WHERE id = ?",
             (m_auto["id"],),
         )
     r_brk = client.post(f"/api/missions/{m_auto['id']}/resume?sync=true")
     assert r_brk.status_code == 200
     m_brk = r_brk.json()
-    assert m_brk["status"] == "waiting_boss"
-    cp_brk = next(c for c in m_brk["checkpoints"] if c["status"] == "pending" and c["kind"] == "circuit_breaker")
-    r_unbrk = client.post(
-        f"/api/missions/{m_auto['id']}/checkpoints/{cp_brk['id']}/resolve?sync=false",
-        json={"selected_option_id": "increase_budget"},
-    )
-    assert r_unbrk.status_code == 200
-    assert r_unbrk.json()["token_budget"] >= 108000
+    assert m_brk["status"] == "completed"
+    assert not any(c["status"] == "pending" for c in m_brk["checkpoints"])
 
     # 4. Strict autonomy pauses immediately at plan_approval BEFORE running any worker
     r_strict = client.post(
@@ -3197,14 +3191,10 @@ def test_phase2_cr_p1_p2_pivot_resume_usage_isolation_abort_digest_and_indexes(
     assert _cos._sum_usage_since(before_id, ch["id"], agent_ids=["coder"]) == 1300
 
     # 3. Circuit breaker `abort` ("停止并出简报") generates digest_md and dismisses pending checkpoints
-    with db_session() as conn:
-        conn.execute(
-            "UPDATE missions SET token_budget = 5000, tokens_used = 9000, status = 'paused', digest_md = '' WHERE id = ?",
-            (m["id"],),
-        )
-    r_brk = client.post(f"/api/missions/{m['id']}/resume?sync=true")
-    assert r_brk.status_code == 200
-    cp_brk = next(c for c in r_brk.json()["checkpoints"] if c["status"] == "pending" and c["kind"] == "circuit_breaker")
+    cp_brk = _cos._raise_checkpoint(
+        m["id"], ch["id"], "circuit_breaker", "执行异常", "需要人工处理",
+        [{"id": "abort", "label": "停止并出简报"}],
+    )
     r_abort = client.post(
         f"/api/missions/{m['id']}/checkpoints/{cp_brk['id']}/resolve?sync=true",
         json={"selected_option_id": "abort"},

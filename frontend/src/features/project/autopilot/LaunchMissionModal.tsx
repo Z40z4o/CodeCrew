@@ -79,7 +79,6 @@ export function LaunchMissionModal() {
   const [manualEffort, setManualEffort] = useState<EffortType>("medium");
   const [maxRejectInput, setMaxRejectInput] = useState("2");
   const [autoHandoff, setAutoHandoff] = useState(true);
-  const [tokenBudgetInput, setTokenBudgetInput] = useState("150000");
 
   const [showGuardrails, setShowGuardrails] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -95,7 +94,6 @@ export function LaunchMissionModal() {
     setManualEffort(bot.default_manual_effort);
     setMaxRejectInput(String(bot.default_max_reject_per_task));
     setAutoHandoff(Boolean(bot.default_auto_handoff));
-    setTokenBudgetInput(String(bot.default_token_budget));
     if (bot.subordinate_agent_ids.length > 0) {
       setMemberIds(bot.subordinate_agent_ids);
       memberTouchedRef.current = true;
@@ -123,7 +121,6 @@ export function LaunchMissionModal() {
       setManualEffort(tpl.recommended.manual_effort);
       setMaxRejectInput(String(tpl.recommended.max_reject_per_task));
       setAutoHandoff(tpl.recommended.auto_handoff);
-      setTokenBudgetInput(String(tpl.recommended.token_budget));
     }
     if (tpl.recommended.prefer_new_channel && !opts.channelId) {
       setCreateNewChannel(true);
@@ -167,7 +164,6 @@ export function LaunchMissionModal() {
       setManualEffort("medium");
       setMaxRejectInput("2");
       setAutoHandoff(true);
-      setTokenBudgetInput("150000");
     }
 
     if (opts.templateId) {
@@ -186,7 +182,6 @@ export function LaunchMissionModal() {
           setManualEffort(tpl.recommended.manual_effort);
           setMaxRejectInput(String(tpl.recommended.max_reject_per_task));
           setAutoHandoff(tpl.recommended.auto_handoff);
-          setTokenBudgetInput(String(tpl.recommended.token_budget));
         }
         if (tpl.recommended.prefer_new_channel && !opts.channelId) {
           setCreateNewChannel(true);
@@ -242,8 +237,7 @@ export function LaunchMissionModal() {
       effortCeiling === selectedManagerBot.default_effort_ceiling &&
       manualEffort === selectedManagerBot.default_manual_effort &&
       maxRejectInput === String(selectedManagerBot.default_max_reject_per_task) &&
-      autoHandoff === Boolean(selectedManagerBot.default_auto_handoff) &&
-      tokenBudgetInput === String(selectedManagerBot.default_token_budget)
+      autoHandoff === Boolean(selectedManagerBot.default_auto_handoff)
     );
   }, [
     autoHandoff,
@@ -253,7 +247,6 @@ export function LaunchMissionModal() {
     manualEffort,
     maxRejectInput,
     selectedManagerBot,
-    tokenBudgetInput,
   ]);
 
   const selectedChannel = useMemo(
@@ -290,7 +283,6 @@ export function LaunchMissionModal() {
     e.preventDefault();
     if (!canSubmit) return;
     const safeRej = Number.isNaN(parseInt(maxRejectInput, 10)) ? 2 : Math.max(0, Math.min(6, parseInt(maxRejectInput, 10)));
-    const safeBud = Number.isNaN(parseInt(tokenBudgetInput, 10)) ? 150000 : Math.max(5000, Math.min(20000000, parseInt(tokenBudgetInput, 10)));
     setCreating(true);
     setErr(null);
     try {
@@ -309,7 +301,6 @@ export function LaunchMissionModal() {
         manual_effort: manualEffort,
         max_reject_per_task: safeRej,
         auto_handoff: autoHandoff,
-        token_budget: safeBud,
         auto_start: true,
       });
       await refreshGlobals();
@@ -739,10 +730,10 @@ export function LaunchMissionModal() {
                 },
                 {
                   id: "autonomous",
-                  zh: "全权冲刺交付",
+                  zh: "全权推进",
                   en: "Full Autopilot",
-                  dZh: "一路跑到出 1 分钟简报，只有超预算/熔断才提醒",
-                  dEn: "Run end-to-end to Executive Digest; alert on caps",
+                  dZh: "普通任务由大管家自动复核，遇到异常或需要决定时点顶部「去拍板」",
+                  dEn: "Automatic milestone review. Open Review now for exceptions.",
                 },
               ] as const
             ).map((tier) => (
@@ -776,8 +767,8 @@ export function LaunchMissionModal() {
           >
             {showGuardrails ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
             {tr(
-              `防烧钱护栏与思考深度上限（当前：${effortPolicy === "auto" ? `上限 ${effortCeiling}` : `固定 ${manualEffort}`} · 预算 ${Number(tokenBudgetInput || 150000).toLocaleString()}）`,
-              `Cost & Effort Guardrails (${effortPolicy === "auto" ? `cap ${effortCeiling}` : `fixed ${manualEffort}`} · budget ${Number(tokenBudgetInput || 150000).toLocaleString()})`
+                "思考强度与重试设置",
+                "Reasoning effort and retries"
             )}
           </button>
 
@@ -825,24 +816,6 @@ export function LaunchMissionModal() {
                   onBlur={() => {
                     const n = parseInt(maxRejectInput, 10);
                     setMaxRejectInput(String(Number.isNaN(n) ? 2 : Math.max(0, Math.min(6, n))));
-                  }}
-                  className={`${studioInputCls} font-mono`}
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[11px] text-[var(--ink-secondary)]">{tr("净 Token 预算", "Net Budget")}</span>
-                <input
-                  type="number"
-                  min={5000}
-                  max={20000000}
-                  step={1}
-                  value={tokenBudgetInput}
-                  onChange={(e) => setTokenBudgetInput(e.target.value)}
-                  onBlur={() => {
-                    const n = parseInt(tokenBudgetInput, 10);
-                    setTokenBudgetInput(
-                      String(Number.isNaN(n) ? 150000 : Math.max(5000, Math.min(20000000, n)))
-                    );
                   }}
                   className={`${studioInputCls} font-mono`}
                 />

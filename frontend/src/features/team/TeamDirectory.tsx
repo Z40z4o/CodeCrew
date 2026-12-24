@@ -660,7 +660,6 @@ function ManagerBotEditDrawer({
   const [manualEffort, setManualEffort] = useState<EffortType>("medium");
   const [maxRejectInput, setMaxRejectInput] = useState("2");
   const [maxCyclesInput, setMaxCyclesInput] = useState("12");
-  const [tokenBudgetInput, setTokenBudgetInput] = useState("150000");
   const [autoHandoff, setAutoHandoff] = useState(true);
   const [subIds, setSubIds] = useState<string[]>([]);
   const [defaultChannelId, setDefaultChannelId] = useState("");
@@ -689,7 +688,6 @@ function ManagerBotEditDrawer({
     setManualEffort(bot.default_manual_effort);
     setMaxRejectInput(String(bot.default_max_reject_per_task));
     setMaxCyclesInput(String(bot.default_max_cycles));
-    setTokenBudgetInput(String(bot.default_token_budget));
     setAutoHandoff(Boolean(bot.default_auto_handoff));
     setSubIds(bot.subordinate_agent_ids || []);
     setDefaultChannelId(bot.default_channel_id || "");
@@ -729,7 +727,6 @@ function ManagerBotEditDrawer({
     if (!bot || !name.trim() || saving) return;
     const safeRej = Number.isNaN(parseInt(maxRejectInput, 10)) ? 2 : Math.max(0, Math.min(6, parseInt(maxRejectInput, 10)));
     const safeCyc = Number.isNaN(parseInt(maxCyclesInput, 10)) ? 12 : Math.max(1, Math.min(50, parseInt(maxCyclesInput, 10)));
-    const safeBud = Number.isNaN(parseInt(tokenBudgetInput, 10)) ? 150000 : Math.max(5000, Math.min(20000000, parseInt(tokenBudgetInput, 10)));
     setSaving(true);
     setErr(null);
     try {
@@ -754,7 +751,6 @@ function ManagerBotEditDrawer({
         default_manual_effort: manualEffort,
         default_max_reject_per_task: safeRej,
         default_max_cycles: safeCyc,
-        default_token_budget: safeBud,
         default_auto_handoff: autoHandoff,
         subordinate_agent_ids: subIds,
         default_channel_id: defaultChannelId,
@@ -939,7 +935,7 @@ function ManagerBotEditDrawer({
           {/* Governance Defaults */}
           <div className="p-3.5 rounded-xl bg-[var(--bg-inset)] border border-[var(--border)] space-y-3">
             <div className="text-[12px] font-semibold text-[var(--ink-primary)]">
-              {tr("默认管控策略与预算护栏", "Default Governance & Guardrails")}
+              {tr("默认推进策略", "Default workflow")}
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               <label className="space-y-1">
@@ -1030,24 +1026,6 @@ function ManagerBotEditDrawer({
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              <label className="space-y-1 flex-1 min-w-[160px]">
-                <span className="text-[11px] text-[var(--ink-secondary)]">{tr("净 Token 预算上限", "Net Token Budget")}</span>
-                <input
-                  type="number"
-                  min={5000}
-                  max={20000000}
-                  step={1}
-                  value={tokenBudgetInput}
-                  onChange={(e) => setTokenBudgetInput(e.target.value)}
-                  onBlur={() => {
-                    const n = parseInt(tokenBudgetInput, 10);
-                    setTokenBudgetInput(
-                      String(Number.isNaN(n) ? 150000 : Math.max(5000, Math.min(20000000, n)))
-                    );
-                  }}
-                  className={`${studioInputCls} font-mono`}
-                />
-              </label>
               <label className="inline-flex items-center gap-2 text-[12px] text-[var(--ink-primary)] pt-4 cursor-pointer">
                 <input
                   type="checkbox"
@@ -1192,7 +1170,6 @@ export function NewManagerBotModal() {
   const [manualEffort, setManualEffort] = useState<EffortType>("medium");
   const [maxRejectInput, setMaxRejectInput] = useState("2");
   const [maxCyclesInput, setMaxCyclesInput] = useState("12");
-  const [tokenBudgetInput, setTokenBudgetInput] = useState("150000");
   const [autoHandoff, setAutoHandoff] = useState(true);
   const [subIds, setSubIds] = useState<string[]>([]);
   const [defaultChannelId, setDefaultChannelId] = useState("");
@@ -1214,7 +1191,6 @@ export function NewManagerBotModal() {
     setMaxRejectInput(String(p.default_max_reject_per_task));
     setMaxCyclesInput("12");
     setAutoHandoff(p.default_auto_handoff);
-    setTokenBudgetInput(String(p.default_token_budget));
   };
 
   useEffect(() => {
@@ -1249,7 +1225,6 @@ export function NewManagerBotModal() {
     if (!name.trim() || submitting) return;
     const safeRej = Number.isNaN(parseInt(maxRejectInput, 10)) ? 2 : Math.max(0, Math.min(6, parseInt(maxRejectInput, 10)));
     const safeCyc = Number.isNaN(parseInt(maxCyclesInput, 10)) ? 12 : Math.max(1, Math.min(50, parseInt(maxCyclesInput, 10)));
-    const safeBud = Number.isNaN(parseInt(tokenBudgetInput, 10)) ? 150000 : Math.max(5000, Math.min(20000000, parseInt(tokenBudgetInput, 10)));
     setSubmitting(true);
     setErr(null);
     try {
@@ -1273,7 +1248,6 @@ export function NewManagerBotModal() {
         default_max_reject_per_task: safeRej,
         default_max_cycles: safeCyc,
         default_auto_handoff: autoHandoff,
-        default_token_budget: safeBud,
         subordinate_agent_ids: subIds,
         default_channel_id: defaultChannelId,
       });
@@ -1300,8 +1274,8 @@ export function NewManagerBotModal() {
         </>
       }
       subtitle={tr(
-        "一次配好管理风格、直属下属团队与预算护栏，之后随时一键下发目标。",
-        "Configure management persona, bound team & guardrails once — assign goals in 1 click."
+        "一次配好管理风格、团队与推进策略，之后随时一键下发目标。",
+        "Configure management persona, team and workflow once — assign goals in 1 click."
       )}
     >
       <form onSubmit={handleSubmit} className="p-4 space-y-3">
@@ -1513,24 +1487,6 @@ export function NewManagerBotModal() {
               onBlur={() => {
                 const n = parseInt(maxCyclesInput, 10);
                 setMaxCyclesInput(String(Number.isNaN(n) ? 12 : Math.max(1, Math.min(50, n))));
-              }}
-              className={`${studioInputCls} font-mono`}
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-[11px] text-[var(--ink-secondary)]">{tr("默认预算", "Token Budget")}</span>
-            <input
-              type="number"
-              min={5000}
-              max={20000000}
-              step={1}
-              value={tokenBudgetInput}
-              onChange={(e) => setTokenBudgetInput(e.target.value)}
-              onBlur={() => {
-                const n = parseInt(tokenBudgetInput, 10);
-                setTokenBudgetInput(
-                  String(Number.isNaN(n) ? 150000 : Math.max(5000, Math.min(20000000, n)))
-                );
               }}
               className={`${studioInputCls} font-mono`}
             />

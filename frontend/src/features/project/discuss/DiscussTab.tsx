@@ -69,6 +69,8 @@ export function DiscussTab({ channel }: { channel: Channel }) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [attachedImages, setAttachedImages] = useState<Array<{ id: string; url: string; path: string; filename: string }>>([]);
+  const [attachedFiles, setAttachedFiles] = useState<string[]>([]);
+  const [uploading, setUploading] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQ, setSearchQ] = useState("");
@@ -90,8 +92,40 @@ export function DiscussTab({ channel }: { channel: Channel }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const isNearBottomRef = useRef(true);
+  const currentChannel = useRef(channel.id);
+  currentChannel.current = channel.id;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const desktop = () => (window as Window & { pywebview?: { api?: {
+    pick_paths: (folder: boolean) => Promise<string[]>;
+    copied_paths: () => Promise<string[]>;
+  } } }).pywebview?.api;
+  const dropTime = useRef(0);
+  const addRefs = (paths: string[]) => {
+    if (currentChannel.current !== channel.id) return;
+    setAttachedFiles(prev => Array.from(new Set([...prev, ...paths])));
+    textareaRef.current?.focus();
+  };
+  const pickPaths = async (folder: boolean) => {
+    try {
+      const api = desktop();
+      if (!api) throw new Error();
+      addRefs(await api.pick_paths(folder));
+    } catch {
+      pushToast(tr("请复制完整路径后粘贴到输入框", "Paste the full path into the message box"), "warn");
+    }
+  };
+  useEffect(() => {
+    dropTime.current = 0;
+    const dropped = (e: Event) => {
+      if (!dropTime.current || Date.now() - dropTime.current > 4000) return;
+      dropTime.current = 0;
+      const paths = (e as CustomEvent<string[]>).detail;
+      if (paths.length) addRefs(paths);
+      else pushToast(tr("请点「文件」选择本地文件", "Choose a local file using Files"), "warn");
+    };
+    window.addEventListener("local-drop", dropped);
+    return () => window.removeEventListener("local-drop", dropped);
+  }, [channel.id]);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const msgRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const attemptedJumpIdRef = useRef<number | null>(null);
@@ -118,6 +152,7 @@ export function DiscussTab({ channel }: { channel: Channel }) {
     setOverrideModel("");
     setOverrideEffort("");
     setAttachedImages([]);
+    setAttachedFiles([]);
     setSearchQ("");
     setPinnedOnly(false);
     setShowSearch(false);
@@ -195,44 +230,33 @@ export function DiscussTab({ channel }: { channel: Channel }) {
   };
 
   const handleUploadFile = async (file: File) => {
-    const isSmallImg = file.type.startsWith("image/") && file.size <= 5 * 1024 * 1024;
-    if (isSmallImg) {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        try {
-          const uploaded = await api.uploadAttachment(channel.id, String(reader.result || ""), file.name);
-          setAttachedImages((prev) => [...prev, uploaded]);
-        } catch (err) {
-          pushToast(String(err), "danger");
-        }
-      };
-      reader.readAsDataURL(file);
-      return;
-    }
-    if (channel.type === "group") {
-      try {
-        const res = await api.uploadWorkspaceFile(channel.id, file);
-        setDraft((prev) => `${prev ? `${prev}\n` : ""}[已上传文件: ${res.rel_path}]`);
-        pushToast(tr(`已存入工作区 ${res.rel_path}`, `Uploaded to ${res.rel_path}`), "success");
-      } catch (err) {
-        pushToast(String(err), "danger");
+    setUploading(n => n + 1);
+    try {
+      if (file.type.startsWith("image/") && file.size <= 5 * 1024 * 1024) {
+        const data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+        });
+        const uploaded = await api.uploadAttachment(channel.id, data, file.name);
+        if (currentChannel.current === channel.id) setAttachedImages(prev => [...prev, uploaded]);
+      } else {
+        pushToast(tr("截图限 5 MB，大图请用「文件」引用原图", "For images over 5 MB use Files"), "warn");
       }
-      return;
+    } catch (err) {
+      pushToast(String(err), "danger");
+    } finally {
+      setUploading(n => n - 1);
     }
-    pushToast(
-      tr(
-        "1v1 私聊仅支持 5MB 以内的图片；其他文件请前往对应项目空间上传。",
-        "Direct chat only supports images up to 5MB; upload other files inside a project space."
-      ),
-      "warn"
-    );
   };
 
   const submitMsg = async (interrupt = false) => {
     const text = draft.trim();
-    if ((!text && attachedImages.length === 0) || sending) return;
+    if ((!text && attachedImages.length === 0 && attachedFiles.length === 0) || sending || uploading > 0) return;
     const imgMd = attachedImages.map((img) => `![${img.filename}](${img.url})`).join("\n");
-    const content = [text, imgMd].filter(Boolean).join("\n\n");
+    const refs = attachedFiles.map(path => "[本地引用] " + path).join("\n");
+    const content = [text, refs, imgMd].filter(Boolean).join("\n\n");
     setSending(true);
     try {
       await sendMessage(channel.id, {
@@ -246,6 +270,7 @@ export function DiscussTab({ channel }: { channel: Channel }) {
       });
       setDraft("");
       setAttachedImages([]);
+      setAttachedFiles([]);
       setOverrideAgentId("");
       setOverrideModel("");
       setOverrideEffort("");
@@ -267,11 +292,72 @@ export function DiscussTab({ channel }: { channel: Channel }) {
     );
   };
 
+  const insertText = (text: string) => {
+    const box = textareaRef.current;
+    if (!box || currentChannel.current !== channel.id) return;
+    box.focus();
+    box.setRangeText(text, box.selectionStart, box.selectionEnd, "end");
+    setDraft(box.value);
+    setMentionIdx(0);
+  };
+
+  const pasteClipboard = async () => {
+    textareaRef.current?.focus();
+    try {
+      const paths = await desktop()?.copied_paths();
+      if (paths?.length) { addRefs(paths); return; }
+      if (navigator.clipboard.read) {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          if (item.types.includes("text/plain")) {
+            insertText(await (await item.getType("text/plain")).text());
+            return;
+          }
+          const mime = item.types.find(t => t.startsWith("image/"));
+          if (mime) {
+            const blob = await item.getType(mime);
+            if (currentChannel.current === channel.id)
+              await handleUploadFile(new File([blob], "clipboard." + mime.split("/")[1], { type: mime }));
+            return;
+          }
+        }
+      } else {
+        const text = await navigator.clipboard.readText();
+        if (text) { insertText(text); return; }
+      }
+    } catch { /* Native paste remains available without clipboard read permission. */ }
+    pushToast(tr("请在输入框按 Ctrl+V 粘贴", "Press Ctrl+V in the message box"), "warn");
+  };
+
   const selectedOverrideAgent = agentMap.get(overrideAgentId) || memberAgents[0];
 
   return (
     <div
       data-testid="discuss-tab"
+      onPaste={(e) => {
+        const box = textareaRef.current;
+        if (!box || !box.isConnected || box.disabled) return;
+        const target = e.target as HTMLElement;
+        if (target !== box && target.closest("input,textarea,[contenteditable=true]")) return;
+        const files = Array.from(e.clipboardData.files);
+        if (files.length) {
+          e.preventDefault();
+          void (async () => {
+            const paths = await desktop()?.copied_paths().catch(() => []);
+            if (paths?.length) addRefs(paths);
+            else if (files.every(f => f.type.startsWith("image/") && /^image\./i.test(f.name)))
+              files.forEach(handleUploadFile);
+            else pushToast(tr("请点「文件」引用本地路径", "Use Files to reference a local path"), "warn");
+          })();
+          box.focus();
+        } else if (target !== box) {
+          const text = e.clipboardData.getData("text/plain");
+          if (text) {
+            e.preventDefault();
+            insertText(text);
+          }
+        }
+      }}
       onDragOver={(e) => {
         e.preventDefault();
         if (!isDragging) setIsDragging(true);
@@ -282,13 +368,14 @@ export function DiscussTab({ channel }: { channel: Channel }) {
       onDrop={(e) => {
         e.preventDefault();
         setIsDragging(false);
-        Array.from(e.dataTransfer?.files || []).forEach(handleUploadFile);
+        dropTime.current = Date.now();
+        if (!desktop()) pushToast(tr("请粘贴完整路径", "Paste the full path"), "warn");
       }}
       className="flex-1 flex flex-col min-h-0 relative"
     >
       {isDragging && (
         <div className="absolute inset-3 z-30 rounded-2xl border-2 border-dashed border-[var(--accent)] bg-[var(--accent-soft)] backdrop-blur-[1px] flex items-center justify-center text-[14px] font-medium text-[var(--accent)] pointer-events-none">
-          {tr("松开鼠标上传图片或存入工作区文件", "Drop images or files to upload")}
+          {tr("松开鼠标引用本地路径", "Drop to reference local paths")}
         </div>
       )}
 
@@ -583,7 +670,7 @@ export function DiscussTab({ channel }: { channel: Channel }) {
                   </div>
 
                   <div
-                    className={`group relative rounded-2xl px-4 py-2.5 ${
+                    className={`group relative select-text rounded-2xl px-4 py-2.5 ${
                       isUser
                         ? "bg-[var(--cta-bg)] text-[var(--cta-ink)] rounded-tr-sm shadow-[var(--shadow-card)] studio-prose-inverse"
                         : "bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--ink-primary)] rounded-tl-sm shadow-[var(--shadow-card)]"
@@ -594,8 +681,24 @@ export function DiscussTab({ channel }: { channel: Channel }) {
                       <button
                         type="button"
                         title={tr("复制", "Copy")}
-                        onClick={() => {
-                          navigator.clipboard?.writeText(m.content).catch(() => {});
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(m.content);
+                          } catch {
+                            const area = document.createElement("textarea");
+                            area.value = m.content;
+                            area.style.position = "fixed";
+                            area.style.left = "-10000px";
+                            document.body.appendChild(area);
+                            area.select();
+                            let ok = false;
+                            try { ok = document.execCommand("copy"); }
+                            finally { area.remove(); }
+                            if (!ok) {
+                              pushToast(tr("请选中文字后按 Ctrl+C", "Select text and press Ctrl+C"), "warn");
+                              return;
+                            }
+                          }
                           setCopiedId(m.id);
                           window.setTimeout(() => setCopiedId((cur) => (cur === m.id ? null : cur)), 1400);
                         }}
@@ -777,6 +880,15 @@ export function DiscussTab({ channel }: { channel: Channel }) {
             </div>
           )}
 
+          {uploading > 0 && <div className="text-xs">{tr("正在添加图片…", "Attaching files…")}</div>}
+          {attachedFiles.length > 0 && <div className="flex gap-2 flex-wrap">
+            {attachedFiles.map(path => <span key={path} className="inline-flex items-center gap-2 text-xs p-2 rounded-lg bg-[var(--bg-inset)]">
+              <Paperclip className="w-4 h-4" />
+              <span className="truncate max-w-56" title={path}>{path.split(/[\\/]/).pop() || path}</span>
+              <button type="button" title={tr("取消引用", "Remove from message, keep local file")}
+                onClick={() => setAttachedFiles(prev => prev.filter(x => x !== path))}>×</button>
+            </span>)}
+          </div>}
           {attachedImages.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {attachedImages.map((img) => (
@@ -842,15 +954,6 @@ export function DiscussTab({ channel }: { channel: Channel }) {
                 setDraft(e.target.value);
                 setMentionIdx(0);
               }}
-              onPaste={(e) => {
-                const items = Array.from(e.clipboardData?.items || []);
-                for (const it of items) {
-                  if (it.type.startsWith("image/")) {
-                    const f = it.getAsFile();
-                    if (f) handleUploadFile(f);
-                  }
-                }
-              }}
               onKeyDown={(e) => {
                 if (mentionCandidates.length > 0) {
                   if (e.key === "ArrowDown") {
@@ -886,6 +989,15 @@ export function DiscussTab({ channel }: { channel: Channel }) {
               <div className="flex flex-wrap items-center gap-1">
                 <button
                   type="button"
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={pasteClipboard}
+                  title={tr("粘贴文字或截图，文件请按 Ctrl+V", "Paste text or screenshot. Use Ctrl+V for files.")}
+                  className="p-1.5 rounded-lg text-xs text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]"
+                >
+                  {tr("粘贴", "Paste")}
+                </button>
+                <button
+                  type="button"
                   onClick={() => imageInputRef.current?.click()}
                   title={tr("贴图 / 上传图片", "Attach image")}
                   className="p-1.5 rounded-lg text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
@@ -903,28 +1015,14 @@ export function DiscussTab({ channel }: { channel: Channel }) {
                     e.target.value = "";
                   }}
                 />
-                {channel.type === "group" && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      title={tr("上传文件到工作区", "Upload file to workspace")}
-                      className="p-1.5 rounded-lg text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
-                    >
-                      <Paperclip className="w-4 h-4" />
-                    </button>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) handleUploadFile(f);
-                        e.target.value = "";
-                      }}
-                    />
-                  </>
-                )}
+                {[false, true].map(folder => (
+                  <button key={String(folder)} type="button" onClick={() => pickPaths(folder)}
+                    title={tr("只引用本机路径，不上传文件", "Reference local paths only")}
+                    className="inline-flex items-center gap-1 text-xs p-1.5 rounded-lg text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]">
+                    {!folder && <Paperclip className="w-4 h-4" />}
+                    {folder ? tr("文件夹", "Folder") : tr("文件", "Files")}
+                  </button>
+                ))}
                 {!isPro && (
                   <button
                     type="button"
@@ -966,7 +1064,7 @@ export function DiscussTab({ channel }: { channel: Channel }) {
                   <Button
                     size="xs"
                     variant="secondary"
-                    disabled={(!draft.trim() && attachedImages.length === 0) || sending}
+                    disabled={(!draft.trim() && attachedImages.length === 0 && attachedFiles.length === 0) || sending || uploading > 0}
                     onClick={() => submitMsg(true)}
                   >
                     <Zap className="w-3 h-3 text-[var(--warn)]" />
@@ -978,7 +1076,7 @@ export function DiscussTab({ channel }: { channel: Channel }) {
                   variant="primary"
                   size="sm"
                   data-testid="chat-send-btn"
-                  disabled={(!draft.trim() && attachedImages.length === 0) || sending}
+                  disabled={(!draft.trim() && attachedImages.length === 0 && attachedFiles.length === 0) || sending || uploading > 0}
                 >
                   <Send className="w-3.5 h-3.5" />
                   {tr("发送", "Send")}

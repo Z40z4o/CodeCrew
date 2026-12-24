@@ -243,14 +243,61 @@ def main() -> int:
         cache_dir = DATA_DIR / "webview_cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
         icon_path = _resolve_icon_path()
-        webview.create_window(
+        import json
+
+        class LocalReferences:
+            def pick_paths(self, folder=False):
+                if window.get_current_url().rstrip("/") != base_url.rstrip("/"):
+                    return []
+                kind = webview.FileDialog.FOLDER if folder else webview.FileDialog.OPEN
+                return list(window.create_file_dialog(kind, allow_multiple=not folder) or [])
+
+            def copied_paths(self):
+                # CF_HDROP supplies paths only, never file contents or clipboard text.
+                if sys.platform != "win32" or window.get_current_url().rstrip("/") != base_url.rstrip("/"):
+                    return []
+                import ctypes as ct
+                user = ct.windll.user32
+                if not user.IsClipboardFormatAvailable(15) or not user.OpenClipboard(None):
+                    return []
+                try:
+                    user.GetClipboardData.restype = ct.c_void_p
+                    handle = user.GetClipboardData(15)
+                    if not handle:
+                        return []
+                    query = ct.windll.shell32.DragQueryFileW
+                    query.argtypes = [ct.c_void_p, ct.c_uint, ct.c_wchar_p, ct.c_uint]
+                    paths = []
+                    for i in range(query(handle, 0xFFFFFFFF, None, 0)):
+                        buf = ct.create_unicode_buffer(query(handle, i, None, 0) + 1)
+                        if query(handle, i, buf, len(buf)):
+                            paths.append(buf.value)
+                    return paths
+                finally:
+                    user.CloseClipboard()
+
+        window = webview.create_window(
             window_title,
             url=base_url,
             width=1400,
             height=900,
             min_size=(1080, 680),
+            text_select=True,
+            js_api=LocalReferences(),
             background_color="#FFFFFF",
         )
+        def on_drop(event):
+            if window.get_current_url().rstrip("/") != base_url.rstrip("/"):
+                return
+            paths = [f["pywebviewFullPath"] for f in event["dataTransfer"].get("files", [])
+                     if f.get("pywebviewFullPath")]
+            window.evaluate_js("window.dispatchEvent(new CustomEvent('local-drop',{detail:" + json.dumps(paths) + "}))")
+
+        def enable_drop():
+            body = window.dom.body
+            body.events.drop += on_drop
+
+        window.events.loaded += enable_drop
         webview.start(
             gui="edgechromium",
             private_mode=False,

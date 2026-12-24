@@ -135,14 +135,28 @@ def extract_json_object(raw: str) -> Optional[dict[str, Any]]:
         idx = pos + 1
 
 
-def _row_to_checkpoint(row: Any) -> dict[str, Any]:
+def _manual_review(level, flagged):
+    return level == "strict" or (level != "autonomous" and bool(flagged))
+
+
+def _row_to_checkpoint(row: Any, level=None) -> dict[str, Any]:
     d = dict(row)
     try:
         opts = json.loads(d.pop("options_json", "[]") or "[]")
         d["options"] = opts if isinstance(opts, list) else []
     except Exception:
         d["options"] = []
-    d["blocking"] = bool(d.get("blocking", 1))
+    if d["status"] == "pending":
+        if d["kind"] == "task_checkpoint" and level == "autonomous":
+            for option in d["options"]:
+                option["recommended"] = False
+            d["options"].insert(0, dict(id="delegate", label="交给大管家复核", description="检查通过后继续推进", recommended=True))
+        if d["kind"] == "circuit_breaker" and any(o.get("id") == "increase_budget" for o in d["options"]):
+            d.update(title="旧版任务已暂停", summary="现在可以继续推进。")
+            for option in d["options"]:
+                if option.get("id") == "increase_budget":
+                    option.update(label="继续推进", description="恢复任务")
+    d["remember_preference"] = bool(d.get("remember_preference", 0))
     d["remember_preference"] = bool(d.get("remember_preference", 0))
     return d
 
@@ -243,7 +257,7 @@ class ChiefOfStaffService:
                 (mission_id,),
             ).fetchall()
         base["tasks"] = [_enrich_task_row(r) for r in task_rows]
-        base["checkpoints"] = [_row_to_checkpoint(r) for r in cp_rows]
+        base["checkpoints"] = [_row_to_checkpoint(r, base["autonomy_level"]) for r in cp_rows]
         base["events"] = [_row_to_event(r) for r in reversed(ev_rows)]
         return base
 
@@ -1096,7 +1110,7 @@ class ChiefOfStaffService:
             if cp_row["status"] != "pending":
                 raise ValueError("该拍板节点已处理，请勿重复提交")
             ch_row = conn.execute("SELECT * FROM channels WHERE id = ?", (m_row["channel_id"],)).fetchone()
-            options = json.loads(cp_row["options_json"] or "[]")
+            options = _row_to_checkpoint(cp_row, m_row["autonomy_level"])["options"]
             opt_map = {o.get("id"): o for o in options if isinstance(o, dict) and o.get("id")}
             chosen = opt_map.get(body.selected_option_id)
             if opt_map and chosen is None:
@@ -1295,13 +1309,8 @@ class ChiefOfStaffService:
                 await orchestrator.emit(m_row["channel_id"], "task_updated", {"task": t_upd})
 
         elif cp_kind == "circuit_breaker":
-            if opt_id == "increase_budget":
-                with db_session() as conn:
-                    conn.execute(
-                        "UPDATE missions SET token_budget = MAX(token_budget, tokens_used) + 100000, updated_at = ? WHERE id = ?",
-                        (utc_now(), mission_id),
-                    )
-            elif opt_id == "add_cycles":
+            # Legacy increase_budget simply resumes without changing limits.
+            if opt_id == "add_cycles":
                 with db_session() as conn:
                     conn.execute(
                         "UPDATE missions SET max_cycles = MAX(max_cycles, cycles_done) + 10, updated_at = ? WHERE id = ?",
@@ -1687,7 +1696,7 @@ class ChiefOfStaffService:
             + (f" · `{review_cnt}` 待验收" if review_cnt else "")
             + (f" · `{blocked_cnt}` 受阻" if blocked_cnt else ""),
             f"- **治理策略**：自主度 `{detail['autonomy_level']}` · 强度 `{detail['effort_policy']}`（上限 `{detail['effort_ceiling']}`）",
-            f"- **净 Token 消耗**：`{detail['tokens_used']:,} / {detail['token_budget']:,}`（已调度 {detail['cycles_done']} 轮）",
+            f"- **推进轮次**：{detail['cycles_done']} 轮",
             "",
             "## 交付清单（代码 + 文档）",
         ]
@@ -1893,9 +1902,11 @@ class ChiefOfStaffService:
                 (plan_summary, utc_now(), mission["id"]),
             )
 
+        names = {a["id"]: a["name"] for a in roster}
+        efforts = {"minimal":"极低", "low":"低", "medium":"中", "high":"高", "xhigh":"极高", "max":"最高"}
         plan_bullets = "\n".join(
-            f"- **{t['title']}** → `{t['assigned_to_agent_id']}`（强度 `{t['planned_effort']}`"
-            + (" · 需老板拍板" if t["requires_boss_review"] else "")
+            f"- **{t['title']}** → {names.get(t['assigned_to_agent_id'], '团队成员')}（思考强度：{efforts.get(t['planned_effort'], '自动')}"
+            + (" · 需拍板，点顶部「去拍板」处理" if _manual_review(mission["autonomy_level"], t["requires_boss_review"]) else "")
             + "）"
             for t in created_tasks
         )
@@ -1956,10 +1967,8 @@ class ChiefOfStaffService:
     ) -> None:
         """Chief reviews an `in_review` or `blocked` task: approves, rejects with line comments, hands off, or escalates."""
         tid = task["id"]
-        # 1. Tasks explicitly flagged for Boss review (or strict autonomy) raise a Human Checkpoint
-        if task["status"] == "in_review" and (
-            task.get("requires_boss_review") or mission["autonomy_level"] == "strict"
-        ):
+        # Autonomous milestones still go through the Chief's review below.
+        if task["status"] == "in_review" and _manual_review(mission["autonomy_level"], task.get("requires_boss_review")):
             handoff = task.get("handoff") or {}
             files_str = ", ".join((handoff.get("changed_files") or [])[:10]) or "无代码文件改动"
             verif_str = handoff.get("verification") or "无自动门禁"
@@ -1969,24 +1978,24 @@ class ChiefOfStaffService:
                 task_id=tid,
                 kind="task_checkpoint",
                 title=f"里程碑验收：{task['title']}",
-                summary=f"改动文件：{files_str}\n门禁结果：{verif_str}\n摘要：{str(handoff.get('risks') or '')[:360]}",
+                summary=f"改动文件：{files_str}\n门禁结果：{verif_str}\n摘要：{str(handoff.get('risks') or '')[:3000]}",
                 options=[
                     {
                         "id": "approve",
-                        "label": "验收通过并推进下游",
+                        "label": "通过并继续",
                         "description": "标记本任务完成（保留分支待终审合并）",
                         "recommended": True,
                     },
                     {
                         "id": "approve_merge",
-                        "label": "验收通过并立即合并主干",
+                        "label": "通过并合并到主干",
                         "description": "执行零冲突预检后直接合并当前分支",
                         "recommended": False,
                     },
                     {
                         "id": "reject",
                         "label": "打回修改",
-                        "description": "附带下方意见回喂 Agent 原工作区续修",
+                        "description": "让原成员按你的意见修改",
                         "recommended": False,
                     },
                 ],
@@ -2389,28 +2398,6 @@ class ChiefOfStaffService:
                     await self._emit_mission(mission_id)
                     return
 
-                # Token budget guardrail
-                if detail["tokens_used"] >= detail["token_budget"]:
-                    self._raise_checkpoint(
-                        mission_id=mission_id,
-                        channel_id=detail["channel_id"],
-                        kind="circuit_breaker",
-                        title="触发 Token 预算熔断",
-                        summary=f"当前托管净消耗已达 {detail['tokens_used']:,} / {detail['token_budget']:,} tokens，已自动暂停等待老板指示。",
-                        options=[
-                            {"id": "increase_budget", "label": "追加 100k 预算并继续", "description": "提高预算上限并恢复推进", "recommended": True},
-                            {"id": "pause", "label": "保持暂停", "description": "暂不继续执行", "recommended": False},
-                            {"id": "abort", "label": "停止并出简报", "description": "立即收口当前成果", "recommended": False},
-                        ],
-                        blocking=True,
-                    )
-                    with db_session() as conn:
-                        conn.execute(
-                            "UPDATE missions SET status = 'waiting_boss', updated_at = ? WHERE id = ?",
-                            (utc_now(), mission_id),
-                        )
-                    await self._emit_mission(mission_id)
-                    return
 
                 # Cycle safety cap
                 if detail["cycles_done"] >= detail["max_cycles"]:

@@ -32,7 +32,7 @@ export function ProjectWorkspace() {
   const {
     activeChannel,
     nav,
-    setProjectTab,
+    setProjectTab, openProject,
     tasks,
     missions,
     agentMap,
@@ -142,8 +142,8 @@ export function ProjectWorkspace() {
     {
       id: "autopilot",
       icon: Compass,
-      zh: "大管家",
-      en: "Autopilot",
+      zh: pendingCheckpointsCount ? "去拍板" : "大管家",
+      en: pendingCheckpointsCount ? "Review now" : "Autopilot",
       count: pendingCheckpointsCount || projectMissions.length,
       warn: pendingCheckpointsCount > 0,
     },
@@ -177,7 +177,14 @@ export function ProjectWorkspace() {
                 key={t.id}
                 type="button"
                 data-testid={`project-tab-${t.id}`}
-                onClick={() => setProjectTab(t.id)}
+                onClick={() => {
+                  const pending = projectMissions.find(m => m.pending_checkpoints > 0);
+                  if (t.id === "autopilot" && pending) {
+                    openProject(activeChannel.id, "autopilot", { missionId: pending.id });
+                    if (active && nav.selectedMissionId === pending.id)
+                      document.querySelector('[data-testid="checkpoint-cards"]')?.scrollIntoView({block:"start"});
+                  } else setProjectTab(t.id);
+                }}
                 className={`h-7.5 px-3 py-1 rounded-lg text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 ${
                   active
                     ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-xs)]"

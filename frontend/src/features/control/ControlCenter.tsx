@@ -64,7 +64,7 @@ export function ControlCenter() {
 
         <div className="flex flex-wrap gap-1 p-1 rounded-xl bg-[var(--bg-inset)] border border-[var(--border)] text-[13px] w-fit">
           {[
-            { id: "costs" as const, testId: "ctrl-tab-costs", icon: Gauge, zh: "额度与省流", en: "Costs & Budget" },
+            { id: "costs" as const, testId: "ctrl-tab-costs", icon: Gauge, zh: "用量统计", en: "Usage" },
             { id: "engines" as const, testId: "ctrl-tab-engines", icon: Cpu, zh: "引擎与调度", en: "Engines & CLI" },
             { id: "integrations" as const, testId: "ctrl-tab-integrations", icon: PlugZap, zh: "外部桥接", en: "MCP & IM" },
             { id: "preferences" as const, testId: "ctrl-tab-preferences", icon: Sliders, zh: "外观与模式", en: "Preferences" },
@@ -99,15 +99,10 @@ export function ControlCenter() {
   );
 }
 
-/* ---------- Tab 1: Costs & Budget ---------- */
+/* ---------- Tab 1: Usage ---------- */
 function CostsTab() {
   const { tr } = useI18n();
   const { usage, agentMap, managerMap, channelMap, refreshGlobals, pushToast } = useAppData();
-  const [budgetInput, setBudgetInput] = useState(String(usage?.daily_token_budget ?? 200000));
-
-  useEffect(() => {
-    if (usage?.daily_token_budget) setBudgetInput(String(usage.daily_token_budget));
-  }, [usage?.daily_token_budget]);
 
   const totalIn = usage?.totals.est_input_tokens ?? 0;
   const totalCache = usage?.totals.cache_read_tokens ?? 0;
@@ -115,8 +110,6 @@ function CostsTab() {
   const totalOut = usage?.totals.est_output_tokens ?? 0;
   const cachePct = totalIn > 0 ? Math.min(100, Math.round((totalCache / totalIn) * 100)) : 0;
   const todayUsed = usage?.today_tokens ?? 0;
-  const dailyBudget = usage?.daily_token_budget ?? 200000;
-  const budgetPct = Math.min(100, Math.round((todayUsed / Math.max(1, dailyBudget)) * 100));
 
   return (
     <div className="space-y-4">
@@ -124,47 +117,10 @@ function CostsTab() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-[15.5px] font-semibold text-[var(--ink-primary)]">
-              {tr("今日净消耗与每日预算", "Today's Net Usage & Daily Cap")}
+              {tr("用量统计", "Usage")}
             </h2>
-            <p className="text-[12px] text-[var(--ink-secondary)]">
-              {tr(
-                "已启用两级增量压缩 + 置顶保活 + 规则差量热同步，尽量少烧重复上下文。",
-                "Two-tier delta compression, pinned context, and rules hash sync minimize repeat tokens."
-              )}
-            </p>
           </div>
           <div className="flex items-center gap-2">
-            <input
-              type="number"
-              min={1000}
-              max={50000000}
-              step={1}
-              value={budgetInput}
-              onChange={(e) => setBudgetInput(e.target.value)}
-              onBlur={() => {
-                const n = parseInt(budgetInput, 10);
-                setBudgetInput(String(Number.isNaN(n) ? 200000 : Math.max(1000, Math.min(50000000, n))));
-              }}
-              className={`${studioInputCls} !w-32 !h-8 font-mono`}
-            />
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={async () => {
-                const n = parseInt(budgetInput, 10);
-                const safeBudget = Number.isNaN(n) ? 200000 : Math.max(1000, Math.min(50000000, n));
-                setBudgetInput(String(safeBudget));
-                try {
-                  await api.updateBudget(safeBudget);
-                  await refreshGlobals();
-                  pushToast(tr("每日预算已更新", "Daily budget updated"), "success");
-                } catch (err) {
-                  pushToast(String(err), "danger");
-                }
-              }}
-            >
-              {tr("保存预算", "Save")}
-            </Button>
             <Button
               variant="ghost"
               size="sm"
@@ -185,32 +141,12 @@ function CostsTab() {
         </div>
 
         <div className="flex flex-wrap items-center gap-5 p-4 rounded-2xl bg-[var(--bg-inset)] border border-[var(--border)]">
-          <ProgressRing
-            value={budgetPct}
-            size={76}
-            stroke={7}
-            color={budgetPct >= 90 ? "var(--danger)" : budgetPct >= 70 ? "var(--warn)" : "var(--accent)"}
-            label={`${budgetPct}%`}
-          />
           <div className="flex-1 min-w-[200px] space-y-1.5">
             <div className="flex justify-between text-[12.5px] font-mono tabular-nums">
               <span className="text-[var(--ink-secondary)]">
                 {tr("今日净消耗", "Today Net")}:{" "}
                 <strong className="text-[var(--ink-primary)] text-[15px]">{todayUsed.toLocaleString()}</strong>
               </span>
-              <span className="text-[var(--ink-muted)]">
-                {tr("预算上限", "Daily Cap")} {dailyBudget.toLocaleString()} tok
-              </span>
-            </div>
-            <div className="w-full h-2.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border)] overflow-hidden">
-              <div
-                className="h-full rounded-full transition-all"
-                style={{
-                  width: `${budgetPct}%`,
-                  backgroundColor:
-                    budgetPct >= 90 ? "var(--danger)" : budgetPct >= 70 ? "var(--warn)" : "var(--accent)",
-                }}
-              />
             </div>
             <div className="text-[11.5px] text-[var(--ink-muted)]">
               {tr(`累计缓存读取  ${totalCache.toLocaleString()} tokens（命中率 ${cachePct}%）`, `Cached ${totalCache.toLocaleString()} tokens via cache (${cachePct}% hit rate)`)}
