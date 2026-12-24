@@ -1,3 +1,5 @@
+param([ValidateSet('OneFile','OneDir')][string]$Mode = 'OneFile')
+$BundleFlag = if ($Mode -eq 'OneFile') { '--onefile' } else { '--onedir' }
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $FrontendDir = Join-Path $Root "frontend"
@@ -17,7 +19,7 @@ try {
     } elseif (!(Test-Path "./node_modules/.bin/vite.cmd")) {
         npm ci --no-fund --no-audit
     }
-    if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed" }
+    if (!(Test-Path "./node_modules/.bin/vite.cmd")) { throw "Dependency installation failed" }
     npm run build
     if ($LASTEXITCODE -ne 0) {
         throw "Frontend build failed with exit code $LASTEXITCODE"
@@ -32,7 +34,7 @@ if (Test-Path $IconFile) {
     $IconArgs += @("--icon", $IconFile, "--add-data", "${IconFile};assets")
 }
 & $VenvPy -m PyInstaller `
-    --onedir `
+    $BundleFlag `
     --windowed `
     --noconfirm `
     --clean `
@@ -58,4 +60,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller failed with exit code $LASTEXITCODE"
 }
 
-Write-Host "Done: $(Join-Path $DistExeDir 'CodeCrew/CodeCrew.exe')"
+$OutputName = if ($Mode -eq "OneFile") { "CodeCrew.exe" } else { "CodeCrew/CodeCrew.exe" }
+$OutputFile = Join-Path $DistExeDir $OutputName
+if (!(Test-Path $OutputFile)) { throw "Missing output: $OutputFile" }
+Get-FileHash $OutputFile -Algorithm SHA256

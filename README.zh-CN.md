@@ -1,5 +1,7 @@
 # CodeCrew
 
+**[下载 CodeCrew v1.0.0 · Windows x64 单文件版](https://github.com/Z40z4o/CodeCrew/releases/download/v1.0.0/CodeCrew.exe)** · [更新记录](CHANGELOG.md)
+
 [English](README.md) · **简体中文** · [快速开始](START-HERE.md) · [版本发布](https://github.com/Z40z4o/CodeCrew/releases)
 
 **让多个编程智能体在同一个项目里分工，最后由你决定合并哪一版。**
@@ -99,7 +101,7 @@ flowchart LR
 
 ## 启动与构建
 
-拿到单文件版 `CodeCrew.exe` 后，可单独复制到桌面启动。GitHub 的 **Code → Download ZIP** 下载的是源码。当前仓库的打包脚本生成文件夹版，需保留同级 `_internal` 目录。
+拿到单文件版 `CodeCrew.exe` 后，可单独复制到桌面启动。GitHub 的 **Code → Download ZIP** 下载的是源码。打包脚本默认生成单文件版。选择 `-Mode OneDir` 生成文件夹版时，需保留同级 `_internal` 目录。
 
 从源码运行请先准备 Python 3.11+、Node.js、Git 和 WebView2，依次运行 `Setup-CodeCrew.cmd` 和 `Start-CodeCrew.cmd`。详见[双语指南](START-HERE.md)。
 

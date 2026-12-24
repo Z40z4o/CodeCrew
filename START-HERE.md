@@ -14,7 +14,7 @@ Windows 桌面版需要 WebView2 和 .NET Framework。执行代码任务需要 G
 
 ## 从源码运行
 
-安装 Python 3.11 以上版本、Node.js 和 Git。克隆仓库后运行安装脚本，它会创建虚拟环境、安装依赖并构建前端。源码版数据默认保存在项目下的 data 文件夹。需要打包时，先在虚拟环境中安装 PyInstaller，运行 build-desktop.ps1，分发整个 dist-exe\\CodeCrew 文件夹。
+安装 Python 3.11 以上版本、Node.js 和 Git。克隆仓库后运行安装脚本，它会创建虚拟环境、安装依赖并构建前端。源码版数据默认保存在项目下的 data 文件夹。需要打包时，先在虚拟环境中安装 PyInstaller，运行 build-desktop.ps1，默认生成 `dist-exe\CodeCrew.exe`。选择 `-Mode OneDir` 时需分发整个 `dist-exe\CodeCrew` 文件夹。
 
 # CodeCrew Quick Start
 
@@ -59,8 +59,9 @@ uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 ## Packaging & Verification
 - **Run full backend test suite**:
   ```powershell
-  cd backend
+  Push-Location backend
   .\.venv\Scripts\python.exe -m pytest tests/ -v
+  Pop-Location
   ```
 - **Verify embedded desktop server**:
   ```powershell
@@ -69,5 +70,6 @@ uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 - **Build Windows desktop package**:
   ```powershell
   backend\.venv\Scripts\python.exe -m pip install pyinstaller
-  .\build-desktop.ps1
+  .\build-desktop.ps1                 # dist-exe\CodeCrew.exe
+  .\build-desktop.ps1 -Mode OneDir    # dist-exe\CodeCrew\CodeCrew.exe + _internal
   ```

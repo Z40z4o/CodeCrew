@@ -1,5 +1,7 @@
 # CodeCrew
 
+**[Download CodeCrew v1.0.0 · Windows x64](https://github.com/Z40z4o/CodeCrew/releases/download/v1.0.0/CodeCrew.exe)** · [Release notes](CHANGELOG.md)
+
 **English** · [简体中文](README.zh-CN.md) · [Quick start](START-HERE.md) · [Releases](https://github.com/Z40z4o/CodeCrew/releases)
 
 **Give multiple coding agents a shared project and choose which changes to merge.**
@@ -101,7 +103,7 @@ Expose your live CodeCrew workspace at `http://127.0.0.1:<port>/mcp` with **7 st
 
 ## Run and build
 
-A standalone `CodeCrew.exe` can be copied to your desktop by itself. **Code → Download ZIP** contains source code. The current build script produces a folder distribution. Keep its `_internal` folder beside the executable.
+A standalone `CodeCrew.exe` can be copied to your desktop by itself. **Code → Download ZIP** contains source code. The build script defaults to a standalone executable. For the optional `-Mode OneDir` build, keep its `_internal` folder beside the executable.
 
 For a source checkout, install Python 3.11+, Node.js, Git and WebView2. Run `Setup-CodeCrew.cmd` once and then `Start-CodeCrew.cmd`. See the [bilingual guide](START-HERE.md).
 
