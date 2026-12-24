@@ -1,5 +1,7 @@
 # CodeCrew
 
+**[仅限非商业使用](LICENSE)** · 商业使用须事先取得书面授权。此前发布的 v1.0.0 仍沿用原 MIT 许可。
+
 **[下载 CodeCrew v1.0.0 · Windows x64 单文件版](https://github.com/Z40z4o/CodeCrew/releases/download/v1.0.0/CodeCrew.exe)** · [更新记录](CHANGELOG.md)
 
 [English](README.md) · **简体中文** · [快速开始](START-HERE.md) · [版本发布](https://github.com/Z40z4o/CodeCrew/releases)
@@ -109,6 +111,6 @@ flowchart LR
 
 桌面版数据默认位于 `%LOCALAPPDATA%\CodeCrewFixed\data`。接入外部模型后，相关提示词和代码可能发送给服务商。工作树隔离文件改动，智能体和测试命令仍能在本机执行。请先用测试仓库熟悉流程。
 
-## License
+## 使用许可
 
-[MIT](LICENSE)
+[CodeCrew 非商业使用许可证 1.0](LICENSE)

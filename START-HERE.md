@@ -1,5 +1,9 @@
 # CodeCrew · Quick start / 快速开始
 
+**[仅限非商业使用](LICENSE)** · 商业使用须事先取得书面授权。此前发布的 v1.0.0 仍沿用原 MIT 许可。
+
+**[Non-commercial use only](LICENSE)** · Commercial use requires prior written permission. The previously released v1.0.0 retains its original MIT license.
+
 [English](README.md) · [简体中文](README.zh-CN.md)
 
 | Distribution / 版本 | How to start | 启动方法 |

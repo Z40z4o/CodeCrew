@@ -1,5 +1,7 @@
 # CodeCrew
 
+**[Non-commercial use only](LICENSE)** · Commercial use requires prior written permission. The previously released v1.0.0 retains its original MIT license.
+
 **[Download CodeCrew v1.0.0 · Windows x64](https://github.com/Z40z4o/CodeCrew/releases/download/v1.0.0/CodeCrew.exe)** · [Release notes](CHANGELOG.md)
 
 **English** · [简体中文](README.zh-CN.md) · [Quick start](START-HERE.md) · [Releases](https://github.com/Z40z4o/CodeCrew/releases)
@@ -113,4 +115,4 @@ The packaged desktop app defaults to `%LOCALAPPDATA%\CodeCrewFixed\data`. Config
 
 ## License
 
-[MIT](LICENSE)
+[CodeCrew Non-Commercial License 1.0](LICENSE)

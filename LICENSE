@@ -1,21 +1,54 @@
-MIT License
-
+CodeCrew Non-Commercial License 1.0
 Copyright (c) 2026 AI Company Hub Contributors
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. Scope
+This license applies to CodeCrew source code, executable files and documentation
+distributed under these terms ("Software"). Third-party components retain their
+own licenses. This license does not revoke permissions granted for earlier copies.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+2. Non-commercial permission
+Subject to these terms, you may use, copy, modify, merge, publish and distribute
+the Software, in source or binary form, free of charge for non-commercial
+purposes only. Examples include personal study, unpaid teaching, non-commercial
+research and hobby projects.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+3. Commercial use requires separate prior written permission from the relevant
+copyright holders. Commercial use includes selling or licensing the Software for
+a fee, offering it as a paid service, bundling it with commercial products,
+using it for paid client work, or using it internally to support a commercial
+business. This restriction also applies to modified versions and to use without
+redistribution.
+
+4. Redistribution
+Keep the copyright notice and this entire license with each copy or substantial
+portion. Identify modifications. You may not grant broader rights in the
+Software than you receive under this license. All other rights are reserved.
+
+5. Disclaimer
+To the extent permitted by applicable law, the Software is provided "as is",
+without express or implied warranties, including merchantability, fitness for a
+particular purpose or non-infringement. The authors and copyright holders are
+not liable for claims, losses or damages arising from the Software or its use.
+
+CodeCrew 非商业使用许可证 1.0
+
+一、适用范围
+本许可适用于按本条款分发的 CodeCrew 源代码、可执行文件及文档（统称“软件”）。
+第三方组件沿用各自的许可证。本许可不撤销此前已对旧副本授予的权限。
+
+二、非商业授权
+遵守本许可的前提下，允许免费使用、复制、修改、合并、发布和分发本软件的源码
+或二进制版本，仅限非商业用途。例如个人学习、无偿教学、非商业研究和兴趣项目。
+
+三、商业使用须事先取得相关著作权人的另行书面许可。商业用途包括出售软件、
+收费授权、提供付费服务、与商业产品捆绑、用于收费客户项目，或在企业内部用于
+支持商业经营。修改后的版本以及不对外分发的使用同样受此限制。
+
+四、再分发
+每份副本或实质性部分须保留版权声明和本许可全文。修改后须注明改动。
+不得授予超出本许可范围的权利。其他权利均予保留。
+
+五、免责声明
+在适用法律允许的范围内，软件按原样提供，不附带任何明示或默示保证，包括适销性、
+特定用途适用性及不侵权保证。作者和著作权人不承担软件或其使用引起的索赔、
+损失或损害责任。
