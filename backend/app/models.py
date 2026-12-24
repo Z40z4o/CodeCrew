@@ -4,8 +4,8 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 
-EngineType = Literal["codex", "antigravity", "claude_code", "openai_compat", "mock"]
-EffortType = Literal["none", "low", "medium", "high", "xhigh", "max", "ultra"]
+EngineType = Literal["codex", "antigravity", "claude_code", "workbuddy", "openai_compat", "mock"]
+EffortType = Literal["minimal", "none", "low", "medium", "high", "xhigh", "max", "ultra"]
 ChannelType = Literal["group", "dm"]
 SandboxModeType = Literal["local_worktree", "docker_sandbox", "remote_sandbox"]
 TaskStatusType = Literal["todo", "running", "in_review", "done", "blocked"]

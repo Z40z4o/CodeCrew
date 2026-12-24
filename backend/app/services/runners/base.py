@@ -49,7 +49,7 @@ class RunnerRequest:
     system_prompt: str = ""
     mode: Literal["chat", "work"] = "chat"
     model: str = ""
-    reasoning_effort: Literal["none", "low", "medium", "high", "xhigh", "max", "ultra"] = "low"
+    reasoning_effort: Literal["minimal", "none", "low", "medium", "high", "xhigh", "max", "ultra"] = "low"
     workdir: str = ""
     timeout_sec: int = 0  # 0 = no timeout limit; positive = hard timeout in seconds (e.g. fast router calls)
     allow_native_skills: bool = True

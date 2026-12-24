@@ -28,6 +28,7 @@ export function getDefaultModelForEngine(
   codexModels: string[],
   claudeModels: string[] = DEFAULT_CLAUDE_MODELS
 ): string {
+  if (engine === "workbuddy") return "auto";
   if (engine === "antigravity") return agyModels[0] || "gemini-4-neon-low";
   if (engine === "codex") return codexModels[0] || "gpt-6-luna";
   if (engine === "claude_code") return claudeModels[0] || "sonnet";
@@ -69,6 +70,7 @@ export function getAllowedEfforts(
   model: string,
   codexModelEfforts: Record<string, EffortType[]> = {}
 ): EffortType[] {
+  if (engine === "workbuddy") return ["minimal","low","medium","high","xhigh","max"];
   if (engine === "antigravity") {
     return ["none", "low", "medium", "high", "xhigh", "max"];
   }
@@ -94,7 +96,14 @@ export function ModelSelector({
 }: ModelSelectorProps) {
   const { tr } = useI18n();
   const resolvedPlaceholder = placeholder ?? tr("默认模型", "Default model");
-  const options =
+  const [wb,setWb] = useState<{models:Record<string,string>,ready:boolean} | null>(null);
+  useEffect(()=>{
+    if(engine!=="workbuddy")return;
+    const abort=new AbortController();
+    fetch("/api/workbuddy",{signal:abort.signal}).then(r=>r.json()).then(x=>{if(x.models&&!abort.signal.aborted)setWb(x)}).catch(()=>{});
+    return ()=>abort.abort();
+  },[engine]);
+  const options = engine === "workbuddy" ? Object.keys(wb?.models || {auto:"Auto"}) :
     engine === "antigravity"
       ? agyModels
       : engine === "codex"
@@ -155,7 +164,7 @@ export function ModelSelector({
       <option value="">{resolvedPlaceholder}</option>
       {options.map((m) => (
         <option key={m} value={m}>
-          {m}
+          {engine==="workbuddy" ? (m==="auto" && wb && !wb.ready ? tr("未检测到大陆版 WorkBuddy · 请安装并登录","Install WorkBuddy CN and sign in") : wb?.models[m] && wb.models[m]!==m ? wb.models[m]+" · "+m : m) : m}
         </option>
       ))}
       <option value="__custom__">{tr("自定义模型 ID...", "Custom model ID...")}</option>
@@ -175,6 +184,7 @@ interface EffortSelectorProps {
 }
 
 const EFFORT_LABELS_ZH: Record<EffortType, string> = {
+  minimal: "minimal (最低)",
   none: "none (关闭思考)",
   low: "low (省流快速)",
   medium: "medium (均衡)",
@@ -185,6 +195,7 @@ const EFFORT_LABELS_ZH: Record<EffortType, string> = {
 };
 
 const EFFORT_LABELS_EN: Record<EffortType, string> = {
+  minimal: "minimal (minimum)",
   none: "none (no thinking)",
   low: "low (fast & lean)",
   medium: "medium (balanced)",

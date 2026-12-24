@@ -1,3 +1,8 @@
+# Unreleased · 主分支
+
+- Add WorkBuddy China CLI for Windows with local model discovery, six reasoning effort levels and a custom installation path. [Setup](START-HERE.md#workbuddy-cn)
+- 新增 Windows 大陆版 WorkBuddy CLI 接入，支持本机模型发现、六档推理强度和自定义安装目录。[使用指南](START-HERE.md#workbuddy-cn)
+
 # CodeCrew v1.0.0 · Windows x64
 
 [CodeCrew.exe](https://github.com/Z40z4o/CodeCrew/releases/download/v1.0.0/CodeCrew.exe) · [Quick start / 快速开始](START-HERE.md)

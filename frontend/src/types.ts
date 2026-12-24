@@ -1,5 +1,5 @@
-export type EngineType = "codex" | "antigravity" | "claude_code" | "openai_compat" | "mock";
-export type EffortType = "none" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+export type EngineType = "codex" | "antigravity" | "claude_code" | "workbuddy" | "openai_compat" | "mock";
+export type EffortType = "minimal" | "none" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 export type ChannelType = "group" | "dm";
 export type SandboxModeType = "local_worktree" | "docker_sandbox" | "remote_sandbox";
 export type TaskStatusType = "todo" | "running" | "in_review" | "done" | "blocked";

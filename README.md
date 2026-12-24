@@ -4,11 +4,13 @@
 
 **[Download CodeCrew v1.0.0 · Windows x64](https://github.com/Z40z4o/CodeCrew/releases/download/v1.0.0/CodeCrew.exe)** · [Release notes](CHANGELOG.md)
 
+**WorkBuddy China CLI is available in the [current source](START-HERE.md#workbuddy-cn), not in the v1.0.0 download.**
+
 **English** · [简体中文](README.zh-CN.md) · [Quick start](START-HERE.md) · [Releases](https://github.com/Z40z4o/CodeCrew/releases)
 
 **Give multiple coding agents a shared project and choose which changes to merge.**
 
-CodeCrew is a local-first desktop workspace for Claude Code, Codex and Antigravity. Ask one agent to plan a feature, another to implement it and a third to review it. Or give two agents the same task in separate Git worktrees and compare their changes line by line.
+CodeCrew is a local-first desktop workspace for Claude Code, Codex, Antigravity and WorkBuddy China. Ask one agent to plan a feature, another to implement it and a third to review it. Or give two agents the same task in separate Git worktrees and compare their changes line by line.
 
 Switch between English and Simplified Chinese, use an OpenAI-compatible API, or connect through MCP. To try the workflow without a model account, set each participating agent to **Mock**.
 

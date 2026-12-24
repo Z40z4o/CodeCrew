@@ -77,3 +77,20 @@ uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
   .\build-desktop.ps1                 # dist-exe\CodeCrew.exe
   .\build-desktop.ps1 -Mode OneDir    # dist-exe\CodeCrew\CodeCrew.exe + _internal
   ```
+
+## WorkBuddy CN
+
+### 中国大陆版 · Windows
+
+1. 使用当前主分支源码，按上文完成安装并启动 CodeCrew。v1.0.0 发布包不含此功能。
+2. 在同一 Windows 用户下安装并登录中国大陆版 WorkBuddy，完成首次启动。在 AI 团队中编辑成员，选择 **WorkBuddy CLI · 中国大陆**。大管家和执行成员需要分别配置。
+3. 等待本机模型列表加载。可以选择跟随默认模型，或指定模型和推理强度。先私聊发送「只回复 OK」，确认可用后再派任务。真实调用可能消耗账号额度。
+4. 若找不到安装目录，请将用户环境变量 `ACH_WORKBUDDY_HOME` 指向包含 WorkBuddy.exe 的文件夹，或在 `%USERPROFILE%\.workbuddy\codecrew-install.txt` 中写入该文件夹的完整路径，重启 CodeCrew。
+
+已在 WorkBuddy 5.13.2 上验证模型发现。六档参数为 `minimal`、`low`、`medium`、`high`、`xhigh`、`max`。实际模型、强度和登录权限取决于本机 CLI 与账号。当前仅支持文本。模拟派单已通过，真实会员请求尚未验证。
+
+### Windows setup
+
+Build or run the current main branch. Install and sign in to WorkBuddy China under the same Windows user. Open AI Team, choose **WorkBuddy CLI · 中国大陆** for each participating agent and manager, and select a model or follow the local default. Try a short direct message before assigning work. Live calls may consume account credits.
+
+For a custom installation, set `ACH_WORKBUDDY_HOME` to the directory containing WorkBuddy.exe and restart CodeCrew. Model discovery was tested with WorkBuddy 5.13.2. The CLI accepts six effort levels listed above. Availability depends on the account and model. This integration supports text only. Dispatch was tested with a simulated CLI, without a paid account.

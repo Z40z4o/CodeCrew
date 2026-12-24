@@ -303,8 +303,8 @@ def import_team_preset(body: TeamPresetPayload):
     created = 0
     updated = 0
     now = utc_now()
-    valid_engines = {"codex", "antigravity", "openai_compat", "mock"}
-    valid_efforts = {"none", "low", "medium", "high", "xhigh", "max", "ultra"}
+    valid_engines = {"workbuddy","claude_code","codex", "antigravity", "openai_compat", "mock"}
+    valid_efforts = {"minimal","none", "low", "medium", "high", "xhigh", "max", "ultra"}
 
     with db_session() as conn:
         existing_by_name = {

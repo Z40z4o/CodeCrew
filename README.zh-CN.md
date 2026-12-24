@@ -4,11 +4,13 @@
 
 **[下载 CodeCrew v1.0.0 · Windows x64 单文件版](https://github.com/Z40z4o/CodeCrew/releases/download/v1.0.0/CodeCrew.exe)** · [更新记录](CHANGELOG.md)
 
+**中国大陆版 WorkBuddy CLI 已接入[主分支源码](START-HERE.md#workbuddy-cn)。上方 v1.0.0 下载包不含此功能。**
+
 [English](README.md) · **简体中文** · [快速开始](START-HERE.md) · [版本发布](https://github.com/Z40z4o/CodeCrew/releases)
 
 **让多个编程智能体在同一个项目里分工，最后由你决定合并哪一版。**
 
-CodeCrew 是一款本地优先的桌面编程工作台。你可以让 Claude Code 拆解需求、Codex 编写代码，再交给 Antigravity 审查。也可以把同一需求交给两位成员，各自在独立的 Git 工作树里实现，逐行比较改动后再验收。
+CodeCrew 是一款本地优先的桌面编程工作台，支持 Claude Code、Codex、Antigravity 和中国大陆版 WorkBuddy。你可以让 Claude Code 拆解需求、Codex 编写代码，再交给 Antigravity 审查。也可以把同一需求交给两位成员，各自在独立的 Git 工作树里实现，逐行比较改动后再验收。
 
 支持中英文界面、简洁与专业模式、OpenAI 兼容接口及 MCP。想先试试流程，可以把参与成员的引擎设为 **Mock**，无需模型账号。
 

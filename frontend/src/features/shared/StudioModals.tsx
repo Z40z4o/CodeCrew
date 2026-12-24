@@ -480,7 +480,7 @@ export function NewSpecialistModal() {
             >
               <option value="antigravity">antigravity (agy)</option>
               <option value="codex">codex CLI</option>
-              <option value="claude_code">Claude Code CLI</option>
+              <option value="workbuddy">WorkBuddy CLI · 中国大陆</option><option value="claude_code">Claude Code CLI</option>
               <option value="openai_compat">OpenAI API</option>
               <option value="mock">Mock</option>
             </select>

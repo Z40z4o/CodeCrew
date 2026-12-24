@@ -196,7 +196,7 @@ def classify_cli_error(raw_error: str, engine: str = "") -> dict[str, str]:
         cli_login_cmd = (
             "agy"
             if engine == "antigravity"
-            else ("claude" if engine == "claude_code" else "codex")
+            else ("WorkBuddy" if engine == "workbuddy" else "claude" if engine == "claude_code" else "codex")
         )
         return {
             "kind": "auth_required",

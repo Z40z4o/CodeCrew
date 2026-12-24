@@ -30,9 +30,9 @@ from .workspace_service import (
 
 )
 
-EFFORT_ORDER = ["none", "low", "medium", "high", "xhigh", "max", "ultra"]
+EFFORT_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
 CHIEF_SESSION_ROTATE_TOKENS = 60_000
-_RESUMABLE_CHIEF_ENGINES = {"codex", "antigravity", "claude_code", "mock"}
+_RESUMABLE_CHIEF_ENGINES = {"codex", "antigravity", "claude_code", "workbuddy", "mock"}
 
 
 def _get_chief_scratch_dir() -> str:

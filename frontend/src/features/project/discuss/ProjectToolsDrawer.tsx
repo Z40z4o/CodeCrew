@@ -235,7 +235,7 @@ export function ProjectToolsDrawer({
                     >
                       <option value="antigravity">agy</option>
                       <option value="codex">codex</option>
-                      <option value="claude_code">claude</option>
+                      <option value="workbuddy">WorkBuddy CLI · 中国大陆</option><option value="claude_code">claude</option>
                       <option value="openai_compat">api</option>
                       <option value="mock">mock</option>
                     </select>

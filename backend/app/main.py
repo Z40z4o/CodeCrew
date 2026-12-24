@@ -79,6 +79,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+@app.get("/api/workbuddy")
+def workbuddy_status():
+    from .services.runners.workbuddy_runner import status
+    return status()
+
 app.include_router(channels.router)
 app.include_router(agents.router)
 app.include_router(tasks.router)
